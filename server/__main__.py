@@ -1,0 +1,36 @@
+import logging
+from logging.handlers import RotatingFileHandler
+
+import uvicorn
+
+from . import config, hotkey
+from .app import create_app
+from .win.screen import enable_dpi_awareness
+
+
+def main() -> None:
+    enable_dpi_awareness()
+    config.token()
+    handler = RotatingFileHandler(config.DATA / "server.log", maxBytes=500_000, backupCount=1, encoding="utf-8")
+    logging.basicConfig(level=logging.INFO, handlers=[handler],
+                        format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    for noisy in ("httpx", "httpcore", "google_genai", "openai", "comtypes"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+    def close():
+        server.should_exit = True
+    app = create_app(on_shutdown=close)
+    server = uvicorn.Server(uvicorn.Config(app, host=config.HOST, port=config.PORT,
+                                           log_config=None, access_log=False))
+
+    def emergency_stop():
+        agent = getattr(app.state, "agent", None)
+        if agent:
+            agent.stop()
+    hotkey.listen(emergency_stop)
+    config.get_key("gemini")  # loads the credential store now, so Settings opens quickly
+    server.run()
+
+
+if __name__ == "__main__":
+    main()
