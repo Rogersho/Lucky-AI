@@ -77,7 +77,7 @@ If Lucky AI crashes they stay until Google's retention period ends.
 **Gemini's free tier:** Google may use what you send, including screenshots, to improve its products, and
 people may review it. Do not use a free key with private chats, email or documents on screen.
 
-**Memory:** your last 50 tasks and their steps are kept in `data/history.json` on this computer. When a new
+**Memory:** your last 50 tasks and their steps are kept in `data/memory.db` on this computer. When a new
 conversation starts, or after a failure, the last 6 go to your AI provider so "continue" works. **New
 conversation** makes Lucky AI stop using them, and **Clear history** deletes them.
 
@@ -85,6 +85,12 @@ conversation** makes Lucky AI stop using them, and **Clear history** deletes the
 Lucky AI can reuse them. Private browser windows are left out of that list, but show in screenshots if on screen.
 
 Lucky AI cannot control apps running as administrator or Windows permission prompts.
+
+## New desktop UI (early test)
+
+`desktop/` holds the start of a new C# and WinUI 3 interface. For now it only shows the floating cat and the ask
+bar, and is not connected to the server. To try it, install the .NET 10 SDK, run `dotnet build -c Release` in
+`desktop`, then open `desktop/try-cat.bat`. The Sora font is included under the SIL Open Font License.
 
 ## Tests
 
