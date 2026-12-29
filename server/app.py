@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from . import config, history, providers
 from .agent import Agent
 
-log = logging.getLogger("teta.app")
+log = logging.getLogger("lucky_ai.app")
 
 
 class ProviderIn(BaseModel):
@@ -31,7 +31,7 @@ class ActiveIn(BaseModel):
 
 
 def authorized(headers) -> bool:
-    # Browsers always send Origin on WebSockets and cross-site calls. Teta's UI never does.
+    # Browsers always send Origin on WebSockets and cross-site calls. Lucky AI's UI never does.
     if "origin" in headers:
         return False
     return secrets.compare_digest(headers.get("authorization", "").encode(),
@@ -72,7 +72,7 @@ def create_app(agent_factory=Agent, on_shutdown=lambda: None) -> FastAPI:
         yield
         await asyncio.to_thread(state["agent"].shutdown)
 
-    app = FastAPI(title="Teta", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="Lucky AI", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     guard = [Depends(require_token)]
 
     def provider_or_404(cfg, provider_id):

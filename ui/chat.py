@@ -32,7 +32,7 @@ class Text(QLabel):
 
 
 class Card(QFrame):
-    """A message from Teta that waits for a decision."""
+    """A message from Lucky AI that waits for a decision."""
     def __init__(self, name, parts, accept, decline, on_accept, on_decline, hint="", on_all=None):
         super().__init__()
         self.setObjectName(name)
@@ -58,7 +58,7 @@ class Card(QFrame):
         if on_all:
             self.all = QPushButton("Approve all in this chat")
             self.all.setObjectName("link")
-            self.all.setToolTip("Stop asking until you start a new conversation or close Teta")
+            self.all.setToolTip("Stop asking until you start a new conversation or close Lucky AI")
             self.all.clicked.connect(on_all)
             layout.addWidget(self.all, 0, Qt.AlignLeft)
         self.hint = Text(hint, "hint", 0, 0) if hint else None
@@ -122,7 +122,7 @@ class Chat(QScrollArea):
         self._put(card, Qt.AlignLeft)
         return card
 
-    # Live steps share one quiet block that grows while Teta works.
+    # Live steps share one quiet block that grows while Lucky AI works.
     def step(self, text: str) -> None:
         if self.split:
             self.end_steps()

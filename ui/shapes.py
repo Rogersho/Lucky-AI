@@ -20,15 +20,15 @@ def shadow(widget, blur=26, y=6):
 
 
 class Circle(QAbstractButton):
-    """Click to open or collapse, drag to move. An orange arc turns while Teta works."""
+    """Click to open or collapse, drag to move. An orange arc turns while Lucky AI works."""
     dragged = Signal(QPoint)
 
     def __init__(self):
         super().__init__()
         self.setFixedSize(68, 68)
         self.setCursor(Qt.PointingHandCursor)
-        self.setAccessibleName("Teta")
-        self.setToolTip("Teta (Ctrl+Alt+Space). Right-click for more.")
+        self.setAccessibleName("Lucky AI")
+        self.setToolTip("Lucky AI (Ctrl+Alt+Space). Right-click for more.")
         shadow(self)
         self.press_at, self.moved = None, False
         self.timer = QTimer(self, interval=33)

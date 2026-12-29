@@ -8,7 +8,7 @@ from . import config, history, providers, safety
 from .actions import KEY_ACTIONS, ActionError, Desktop, Stopped, keys_of
 from .win import screen, uia, windows
 
-log = logging.getLogger("teta.agent")
+log = logging.getLogger("lucky_ai.agent")
 APPROVAL_TIMEOUT = 300
 PLAN_TIMEOUT = 1800
 LOOK_ONLY = {"wait", "take_screenshot", "list_controls", "list_open"}  # allowed before the user agrees
@@ -52,7 +52,7 @@ class Agent:
     def start(self, text: str) -> None:
         with self.lock:
             if self.running:
-                raise RuntimeError("Teta is still finishing the last step. Try again in a moment.")
+                raise RuntimeError("Lucky AI is still finishing the last step. Try again in a moment.")
             self.stop_event = threading.Event()
             self.agreed = not self.talk_first
             self.thread = threading.Thread(target=self._run, args=(text, self.stop_event), daemon=True)
@@ -179,7 +179,7 @@ class Agent:
         self._confirm("The AI's safety check blocked this request. Try once more without its scan for hidden "
                       "instructions?", screen.foreground().title,
                       "Only approve if you trust what is on your screen now. A page or message there could try "
-                      "to mislead Teta. Other approval settings stay the same.", desktop, can_approve_all=False)
+                      "to mislead Lucky AI. Other approval settings stay the same.", desktop, can_approve_all=False)
         self.emit({"type": "thinking"})
         return self._ask_ai(session.retry_blocked, desktop)
 

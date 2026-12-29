@@ -64,7 +64,7 @@ class OpenAICompatSession:
             except json.JSONDecodeError:
                 args = None
             if not isinstance(args, dict):
-                raise ProviderError("The model sent an action Teta could not read. Try a stronger model.")
+                raise ProviderError("The model sent an action Lucky AI could not read. Try a stronger model.")
             calls.append(Call(c.id, c.function.name, args))
         if not calls and not message.content:
             raise ProviderError("The model stopped without an answer.")

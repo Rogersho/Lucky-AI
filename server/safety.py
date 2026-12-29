@@ -17,7 +17,7 @@ RISKY_INTENT = re.compile(
 MESSAGING = re.compile(r"whatsapp|telegram|messenger|instagram|signal|slack|discord|teams|messages|wechat|chat|claude|gemini|copilot", re.I)
 TERMINALS = {"cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "wt.exe", "bash.exe", "mintty.exe"}
 MAIL = {"outlook.exe", "olk.exe", "thunderbird.exe"}
-# Apps where Enter only edits or navigates. Anywhere else it might send something, so Teta asks.
+# Apps where Enter only edits or navigates. Anywhere else it might send something, so Lucky AI asks.
 ENTER_IS_SAFE = {"winword.exe", "excel.exe", "powerpnt.exe", "onenote.exe", "notepad.exe", "wordpad.exe",
                  "explorer.exe", "calculatorapp.exe", "applicationframehost.exe", "searchhost.exe",
                  "startmenuexperiencehost.exe", "systemsettings.exe"}

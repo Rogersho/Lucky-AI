@@ -10,8 +10,9 @@ import keyring
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 FILE, TOKEN_FILE = DATA / "config.json", DATA / "token"
-HOST, PORT = "127.0.0.1", int(os.environ.get("TETA_PORT", "8765"))
-SERVICE = "Teta"
+HOST, PORT = "127.0.0.1", int(os.environ.get("LUCKY_AI_PORT", "8765"))
+SERVICE = "Lucky AI"
+OLD_SERVICE = "Teta"  # the app's first name; keys saved under it are moved when read
 
 DEFAULT = {
     "active": "gemini",
@@ -53,7 +54,11 @@ def valid_id(provider_id: str) -> bool:
 
 
 def get_key(provider_id: str) -> str:
-    return keyring.get_password(SERVICE, provider_id) or ""
+    key = keyring.get_password(SERVICE, provider_id)
+    if not key and (key := keyring.get_password(OLD_SERVICE, provider_id)):
+        keyring.set_password(SERVICE, provider_id, key)
+        keyring.delete_password(OLD_SERVICE, provider_id)
+    return key or ""
 
 
 def set_key(provider_id: str, key: str) -> None:

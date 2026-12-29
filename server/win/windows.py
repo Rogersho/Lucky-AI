@@ -39,7 +39,7 @@ def windows() -> list[Open]:
         dwmapi.DwmGetWindowAttribute(wintypes.HWND(hwnd), 14, ctypes.byref(cloaked), 4)
         style = user32.GetWindowLongW(wintypes.HWND(hwnd), -20)
         if (title.value and user32.IsWindowVisible(wintypes.HWND(hwnd)) and not cloaked.value
-                and not style & 0x80 and title.value not in ("Program Manager", "Teta", "Teta settings")
+                and not style & 0x80 and title.value not in ("Program Manager", "Lucky AI", "Lucky AI settings")
                 and not PRIVATE.search(title.value)):
             found.append(Open(title.value, hwnd, _process_name(hwnd)))
         return True

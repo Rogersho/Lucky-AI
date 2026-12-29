@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton, QVBoxLayout,
 
 app = QApplication(sys.argv)
 w = QWidget()
-w.setWindowTitle("Teta live test")
+w.setWindowTitle("Lucky AI live test")
 w.resize(500, 200)
 field, send = QLineEdit(), QPushButton("Send")
 field.setAccessibleName("Message")

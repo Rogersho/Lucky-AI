@@ -37,7 +37,7 @@ class Session(Protocol):
     def close(self) -> None: ...
 
 
-SYSTEM_PROMPT = """You are Teta, an assistant that operates the user's Windows computer while they watch.
+SYSTEM_PROMPT = """You are Lucky AI, an assistant that operates the user's Windows computer while they watch.
 
 You talk with the user in a chat. Do exactly what they asked, then stop. You see one screenshot per step. Coordinates are a 0-999 grid \
 over that screenshot, with 0,0 at the top left.

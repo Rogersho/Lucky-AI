@@ -58,7 +58,7 @@ class Bar(QWidget):
         self.approve_all = False
         self.pointer = Pointer()
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setWindowTitle("Teta")
+        self.setWindowTitle("Lucky AI")
         self.setStyleSheet(STYLE)
 
         self.circle = Circle()
@@ -68,7 +68,7 @@ class Bar(QWidget):
         self.circle.setContextMenuPolicy(Qt.CustomContextMenu)
         self.circle.customContextMenuRequested.connect(self.menu)
 
-        self.name = QLabel("Teta")
+        self.name = QLabel("Lucky AI")
         self.name.setObjectName("name")
         self.back = tool("Back to the chat", "back", self.close_history)
         self.fresh = tool("New conversation", "new", self.new)
@@ -81,7 +81,7 @@ class Bar(QWidget):
         head.addWidget(self.name)
         self.all_on = QPushButton("Approve all is on ✕")
         self.all_on.setObjectName("allOn")
-        self.all_on.setToolTip("Turn off, so Teta asks you again")
+        self.all_on.setToolTip("Turn off, so Lucky AI asks you again")
         self.all_on.setCursor(Qt.PointingHandCursor)
         self.all_on.clicked.connect(lambda: self.client.send(type="approve_all", on=False))
         head.addSpacing(8)
@@ -139,7 +139,7 @@ class Bar(QWidget):
 
     def start(self) -> None:
         area = QGuiApplication.primaryScreen().availableGeometry()
-        saved = QSettings("Teta", "Teta").value("circle")
+        saved = QSettings("Lucky AI", "Lucky AI").value("circle") or QSettings("Teta", "Teta").value("circle")
         default = QPoint(area.right() - CIRCLE - 40, area.center().y() - CIRCLE // 2)
         on_screen = isinstance(saved, QPoint) and QGuiApplication.screenAt(saved + QPoint(34, 34))
         self.place(saved if on_screen else default)
@@ -206,12 +206,12 @@ class Bar(QWidget):
                 (self.gear, chat and not self.running), (self.go, not self.acting), (self.halt, self.acting)):
             widget.setVisible(visible)
         self.clear.setVisible(not chat and bool(self.list.count() and self.list.item(0).data(Qt.UserRole)))
-        self.name.setText("Teta" if chat else "History")
+        self.name.setText("Lucky AI" if chat else "History")
         self.composer.setEnabled(self.connected and not self.acting)
         self.go.setEnabled(self.connected)
         self.composer.setPlaceholderText(
-            "Connecting to the server…" if not self.connected else "Teta is working…" if self.acting
-            else "Reply or change the plan…" if self.pending else "Message Teta…")
+            "Connecting to the server…" if not self.connected else "Lucky AI is working…" if self.acting
+            else "Reply or change the plan…" if self.pending else "Message Lucky AI…")
         self.place(self.circle_at())
 
     def say(self, text: str) -> None:
@@ -220,7 +220,7 @@ class Bar(QWidget):
     def tick(self) -> None:
         if self.since:
             seconds = int(time.monotonic() - self.since)
-            self.say(f"Teta is thinking… {seconds}s" if seconds > 2 else "Teta is thinking…")
+            self.say(f"Lucky AI is thinking… {seconds}s" if seconds > 2 else "Lucky AI is thinking…")
 
     def update_mode(self) -> None:
         """Only while acting: keep the keyboard in the other app, and show the ring around the mouse."""
@@ -289,7 +289,7 @@ class Bar(QWidget):
             self.since = None
             text = f"{LABELS.get(e['action'], 'Working')}: {e['text']}"
             self.chat.step(text)
-            self.say("Teta is working…")
+            self.say("Lucky AI is working…")
         elif kind == "step_done":
             if e["ok"] and e["action"] in CLICKS:
                 self.pointer.pulse()
@@ -369,7 +369,7 @@ class Bar(QWidget):
         menu = QMenu(self)
         fresh = menu.addAction("New conversation", self.new)
         fresh.setEnabled(not self.running)
-        menu.addAction("Quit Teta", self.quit)
+        menu.addAction("Quit Lucky AI", self.quit)
         menu.exec(self.circle.mapToGlobal(at))
 
     def open_settings(self) -> None:
@@ -414,7 +414,7 @@ class Bar(QWidget):
             self.composer.setPlainText(text)
 
     def quit(self) -> None:
-        QSettings("Teta", "Teta").setValue("circle", self.circle_at())
+        QSettings("Lucky AI", "Lucky AI").setValue("circle", self.circle_at())
         self.pointer.set_active(False)
         self.hide()
         self.client.quit()

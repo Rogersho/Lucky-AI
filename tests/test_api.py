@@ -118,3 +118,14 @@ def test_gemini_scan_is_off_for_one_retry_only():
     assert s.retry_blocked().text == "ok"
     s.send("next", b"i")
     assert scans == [True, False, True]
+
+
+def test_key_saved_under_the_old_name_is_moved(monkeypatch):
+    saved = {("Teta", "gemini"): "k"}
+    monkeypatch.setattr(config.keyring, "get_password", lambda s, p: saved.get((s, p)))
+    monkeypatch.setattr(config.keyring, "set_password", lambda s, p, k: saved.__setitem__((s, p), k))
+    monkeypatch.setattr(config.keyring, "delete_password", lambda s, p: saved.pop((s, p)))
+    assert config.get_key("gemini") == "k"
+    assert saved == {("Lucky AI", "gemini"): "k"}
+    config.set_key("gemini", "")
+    assert config.get_key("gemini") == "" and not saved

@@ -19,7 +19,7 @@ def hide_from_screenshots(hwnd: int) -> bool:
 
 
 def set_no_activate(hwnd: int, on: bool) -> None:
-    """While Teta works, clicking Stop or Approve must not take the keyboard from the app."""
+    """While Lucky AI works, clicking Stop or Approve must not take the keyboard from the app."""
     style = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
     user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | NOACTIVATE if on else style & ~NOACTIVATE)
 

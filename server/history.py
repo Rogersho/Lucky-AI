@@ -1,4 +1,4 @@
-"""Teta's memory: recent tasks, step by step, kept only on this computer.
+"""Lucky AI's memory: recent tasks, step by step, kept only on this computer.
 
 Saved after every step, so an interrupted task can be continued even after a crash or restart."""
 import json

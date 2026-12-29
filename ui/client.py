@@ -1,4 +1,4 @@
-"""Connection to the Teta server. This file is the UI's only link to it."""
+"""Connection to the Lucky AI server. This file is the UI's only link to it."""
 import json
 import os
 import threading
@@ -9,7 +9,7 @@ from PySide6.QtCore import QObject, Signal
 from websockets.exceptions import WebSocketException
 from websockets.sync.client import connect
 
-ADDRESS = os.environ.get("TETA_SERVER", "127.0.0.1:8765")
+ADDRESS = os.environ.get("LUCKY_AI_SERVER", "127.0.0.1:8765")
 TOKEN_FILE = Path(__file__).resolve().parent.parent / "data" / "token"
 
 
@@ -65,11 +65,11 @@ class Client(QObject):
                     data = detail if isinstance(detail, str) else "Some of these settings are not valid."
                 result = (not r.is_error, data)
             except (OSError, httpx.HTTPError, ValueError):
-                result = (False, "The Teta server is not running.")
+                result = (False, "The Lucky AI server is not running.")
             try:
                 self._call.emit(done, result)
             except RuntimeError:
-                pass  # Teta was closed meanwhile
+                pass  # Lucky AI was closed meanwhile
         threading.Thread(target=work, daemon=True).start()
 
     def quit(self) -> None:

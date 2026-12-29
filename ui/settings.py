@@ -11,7 +11,7 @@ class Settings(QDialog):
     def __init__(self, client, parent=None):
         super().__init__(parent, Qt.WindowStaysOnTopHint)
         self.client, self.providers, self.current = client, {}, ""
-        self.setWindowTitle("Teta settings")
+        self.setWindowTitle("Lucky AI settings")
         self.setStyleSheet(STYLE)
         self.setMinimumWidth(460)
 
@@ -34,7 +34,7 @@ class Settings(QDialog):
         form.addRow(self.url_label, self.url)
         form.addRow("API key", self.key)
 
-        hint = QLabel("Your key is stored in Windows Credential Manager. While Teta works, screenshots of your "
+        hint = QLabel("Your key is stored in Windows Credential Manager. While Lucky AI works, screenshots of your "
                       "screen are sent to the provider you choose.")
         hint.setObjectName("hint")
         hint.setWordWrap(True)

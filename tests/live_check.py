@@ -62,7 +62,7 @@ def run(steps, approve=True, stop_after=None):
 
 
 def label_of(prefix):
-    w = auto.WindowControl(searchDepth=1, Name="Teta live test")
+    w = auto.WindowControl(searchDepth=1, Name="Lucky AI live test")
     return next((c.Name for c in w.GetChildren() if c.Name.startswith(prefix)), None)
 
 

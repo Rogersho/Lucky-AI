@@ -1,4 +1,4 @@
-"""A ring around the mouse while Teta works, with a pulse on every click. It never receives input."""
+"""A ring around the mouse while Lucky AI works, with a pulse on every click. It never receives input."""
 import time
 
 from PySide6.QtCore import QPointF, Qt, QTimer

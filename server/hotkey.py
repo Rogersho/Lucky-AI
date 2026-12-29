@@ -1,4 +1,4 @@
-"""Ctrl+Alt+X stops Teta from anywhere, even if the floating bar has frozen."""
+"""Ctrl+Alt+X stops Lucky AI from anywhere, even if the floating bar has frozen."""
 import ctypes
 import logging
 import threading
@@ -11,7 +11,7 @@ def listen(callback) -> None:
     def loop():
         user32 = ctypes.WinDLL("user32", use_last_error=True)
         if not user32.RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, ord("X")):
-            logging.getLogger("teta").error("Ctrl+Alt+X is already used by another app.")
+            logging.getLogger("lucky_ai").error("Ctrl+Alt+X is already used by another app.")
             return
         message = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
