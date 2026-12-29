@@ -136,15 +136,15 @@ def main():
             if folder:
                 folder.mkdir(parents=True, exist_ok=True)
                 shot.save(folder / "float-closed.png")
-            seen = {c for _, c in shot.crop((int(150 * s), 0, w + 10, h + 10)).getcolors(1 << 24)}
-            corner = {c for _, c in shot.crop((0, 0, 9, h + 10)).getcolors(1 << 24)}
-            cat = len(shot.crop((int(20 * s), int(20 * s), int(100 * s), int(100 * s))).getcolors(1 << 24))
+            seen = {c for _, c in shot.crop((int(85 * s), 0, w + 10, h + 10)).getcolors(1 << 24)}
+            corner = {c for _, c in shot.crop((0, 0, 5, h + 10)).getcolors(1 << 24)}
+            cat = len(shot.crop((int(12 * s), int(12 * s), int(60 * s), int(62 * s))).getcolors(1 << 24))
             report("cat is drawn", cat > 100, f"{cat} colours")
             report("1 see-through, no border, no black", seen <= clean_colours and corner <= clean_colours,
                    f"unexpected colours: {len((seen | corner) - clean_colours)}")
 
             allowed, missed = {int(back.winId()), hwnd}, []
-            for px, py in ((3, 3), (118, 60), (112, 14), (6, 108), (300, 60), (610, 115)):
+            for px, py in ((2, 2), (66, 36), (65, 8), (3, 69), (300, 36), (495, 69)):
                 before = back.clicks
                 if click(*at(px, py), allowed) is None or back.clicks != before + 1:
                     missed.append((px, py))
@@ -154,7 +154,7 @@ def main():
             settle(0.2)
             front = user32.GetForegroundWindow()
             before = back.clicks
-            cx, cy = at(60, 70)
+            cx, cy = at(34, 42)
             user32.SetCursorPos(cx, cy)
             settle(0.15)
             on_cat, end = root_at(cx, cy) == hwnd, wintypes.POINT(cx, cy)
@@ -175,25 +175,25 @@ def main():
             back.activateWindow()
             settle(0.3)
             x, y, w, h = rect_of(hwnd)
-            report("3c stays on top", root_at(*at(60, 70)) == hwnd or click(*at(60, 70), set()) is None
-                   and root_at(*at(60, 70)) == hwnd)
+            report("3c stays on top", root_at(*at(34, 42)) == hwnd or click(*at(34, 42), set()) is None
+                   and root_at(*at(34, 42)) == hwnd)
 
-            click(*at(60, 70), {hwnd})
+            click(*at(34, 42), {hwnd})
             settle(0.3)
             opened = photo((x - 5, y - 5, w + 10, h + 10))
             if folder:
                 opened.save(folder / "float-open.png")
             report("3d a click opens the bar, ready to type", user32.GetForegroundWindow() == hwnd
                    and ImageChops.difference(opened, shot).getbbox() is not None)
-            click(*at(300, 112), {int(back.winId())})
-            report("3e a click elsewhere closes it", root_at(*at(300, 60)) == int(back.winId()))
+            click(*at(300, 68), {int(back.winId())})
+            report("3e a click elsewhere closes it", root_at(*at(300, 36)) == int(back.winId()))
 
-            user32.SetCursorPos(*at(300, 5))
+            user32.SetCursorPos(*at(300, 3))
             levels, times = [], []
-            gx, gy = at(2, 60)  # beside the left cheek, where only the glow is
+            gx, gy = at(1, 34)  # beside the left cheek, where only the glow is
             cpu, begin = cpu_seconds(process.pid), time.monotonic()
             while time.monotonic() - begin < 14:  # always holds a whole breath, also after a rest
-                levels.append(sum(sum(p) for p in photo((gx, gy, 18, 40)).get_flattened_data()) / 720)
+                levels.append(sum(sum(p) for p in photo((gx, gy, 10, 24)).get_flattened_data()) / 240)
                 times.append(time.monotonic())
                 settle(0.02)
             cpu = (cpu_seconds(process.pid) - cpu) / (times[-1] - begin) * 100 / os.cpu_count()

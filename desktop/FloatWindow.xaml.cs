@@ -38,7 +38,7 @@ public sealed partial class FloatWindow : Window
 
         double scale = Native.GetDpiForWindow(hwnd) / 96.0;
         var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
-        int width = (int)(620 * scale), height = (int)(120 * scale);
+        int width = (int)(500 * scale), height = (int)(72 * scale);
         AppWindow.MoveAndResize(new(area.X + area.Width - width - 40, area.Y + area.Height - height - 40, width, height));
 
         // Left out only by the automatic check, which has to photograph the cat.
@@ -96,8 +96,8 @@ public sealed partial class FloatWindow : Window
         Native.GetCursorPos(out var p);
         Native.GetWindowRect(hwnd, out var r);
         double scale = Native.GetDpiForWindow(hwnd) / 96.0, x = (p.X - r.Left) / scale, y = (p.Y - r.Top) / scale;
-        bool cat = Math.Pow((x - 60) / 43, 2) + Math.Pow((y - 62) / 40, 2) <= 1;
-        bool now = cat || (open && x is >= 24 and <= 600 && y is >= 28 and <= 92);
+        bool cat = Math.Pow((x - 34) / 25, 2) + Math.Pow((y - 39) / 23, 2) <= 1;
+        bool now = cat || (open && x is >= 14 and <= 488 && y is >= 13 and <= 59);
         if (now == solid) return;
         solid = now;
         SetExStyle(Native.Transparent, !now);
@@ -106,8 +106,8 @@ public sealed partial class FloatWindow : Window
     private void SetState(string next)
     {
         state = next;
-        Face.Source = new BitmapImage(new Uri($"ms-appx:///Assets/cat/{state}.png"));
-        Glow.Source = new BitmapImage(new Uri($"ms-appx:///Assets/cat/{state}-glow.png"));
+        Face.Source = Picture(state);
+        Glow.Source = Picture(state + "-glow");
         Glow.Opacity = state == "paused" ? 0.55 : 1;
         breath.Stop();
         if (!animated || state == "paused") return;
@@ -115,6 +115,10 @@ public sealed partial class FloatWindow : Window
         breath.Interval = TimeSpan.FromMilliseconds(50);
         breath.Start();
     }
+
+    /// <summary>Loaded at the size it is shown, so it stays sharp when small.</summary>
+    private static BitmapImage Picture(string name) =>
+        new(new Uri($"ms-appx:///Assets/cat/{name}.png")) { DecodePixelType = DecodePixelType.Logical, DecodePixelWidth = 68 };
 
     /// <summary>The glow dims and returns. When the cat is only waiting it rests between breaths.</summary>
     private void Breathe()
