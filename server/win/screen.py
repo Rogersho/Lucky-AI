@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import PureWindowsPath
 
 import mss
-from PIL import Image
+from PIL import Image, ImageDraw
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -23,6 +23,11 @@ MAX_WIDTH = 1440
 class _MonitorInfo(ctypes.Structure):
     _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
                 ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+
+class _BitmapHeader(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("width", wintypes.LONG), ("height", wintypes.LONG),
+                ("planes", wintypes.WORD), ("bits", wintypes.WORD)]
 
 
 user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_MonitorInfo)]
@@ -92,11 +97,76 @@ def capture() -> Shot:
     with mss.MSS() as grabber:
         raw = grabber.grab(area)
     image = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+    _hide_private(image, area["left"], area["top"])
     if image.width > MAX_WIDTH:
         image = image.resize((MAX_WIDTH, round(image.height * MAX_WIDTH / image.width)), Image.LANCZOS)
     out = io.BytesIO()
     image.save(out, "PNG", compress_level=4)
     return Shot(out.getvalue(), area["left"], area["top"], area["width"], area["height"])
+
+
+def _hide_private(image: Image.Image, left: int, top: int) -> None:
+    """Paint private windows black where they are really visible, back to front."""
+    from .. import private
+    from .windows import all_windows
+    if not private._names():
+        return
+    items = [w for w in all_windows() if not user32.IsIconic(wintypes.HWND(w.hwnd))]
+    if not any(private.is_private(w.title, w.process) for w in items):
+        return
+    mask = Image.new("1", image.size, 0)
+    draw = ImageDraw.Draw(mask)
+    for window in reversed(items):
+        rect = wintypes.RECT()
+        user32.GetWindowRect(wintypes.HWND(window.hwnd), ctypes.byref(rect))
+        draw.rectangle((rect.left - left, rect.top - top, rect.right - left, rect.bottom - top),
+                       fill=1 if private.is_private(window.title, window.process) else 0)
+    image.paste((0, 0, 0), (0, 0), mask)
+
+
+def window_png(hwnd: int) -> bytes | None:
+    """A picture of one window, even when another window covers it. None if Windows cannot draw it."""
+    gdi32 = ctypes.WinDLL("gdi32")
+    rect = wintypes.RECT()
+    if user32.IsIconic(wintypes.HWND(hwnd)) or not user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(rect)):
+        return None
+    width, height = rect.right - rect.left, rect.bottom - rect.top
+    if width < 50 or height < 50:
+        return None
+    for f in (user32.GetDC, gdi32.CreateCompatibleDC, gdi32.CreateCompatibleBitmap, gdi32.SelectObject):
+        f.restype = ctypes.c_void_p
+    screen_dc = ctypes.c_void_p(user32.GetDC(None))
+    memory = ctypes.c_void_p(gdi32.CreateCompatibleDC(screen_dc))
+    bitmap = ctypes.c_void_p(gdi32.CreateCompatibleBitmap(screen_dc, width, height))
+    try:
+        gdi32.SelectObject(memory, bitmap)
+        if not user32.PrintWindow(wintypes.HWND(hwnd), memory, 2):
+            return None
+        header = (ctypes.c_byte * 40)()
+        ctypes.memmove(header, bytes(_BitmapHeader(40, width, -height, 1, 32)), ctypes.sizeof(_BitmapHeader))
+        pixels = ctypes.create_string_buffer(width * height * 4)
+        gdi32.GetDIBits(memory, bitmap, 0, height, pixels, header, 0)
+    finally:
+        gdi32.DeleteObject(bitmap)
+        gdi32.DeleteDC(memory)
+        user32.ReleaseDC(None, screen_dc)
+    image = Image.frombytes("RGB", (width, height), pixels.raw, "raw", "BGRX")
+    if image.width > MAX_WIDTH:
+        image = image.resize((MAX_WIDTH, round(image.height * MAX_WIDTH / image.width)), Image.LANCZOS)
+    out = io.BytesIO()
+    image.save(out, "PNG", compress_level=4)
+    return out.getvalue()
+
+
+class _LastInput(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+
+def idle_seconds() -> float:
+    """How long nobody has touched the mouse or keyboard."""
+    info = _LastInput(cbSize=ctypes.sizeof(_LastInput))
+    user32.GetLastInputInfo(ctypes.byref(info))
+    return ((kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000
 
 
 def move_aside(hwnd: int, x: int, y: int) -> None:

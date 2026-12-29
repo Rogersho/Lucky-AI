@@ -19,15 +19,21 @@ def main() -> None:
 
     def close():
         server.should_exit = True
-    app = create_app(on_shutdown=close)
+    def on_agent(name):
+        def call():
+            agent = getattr(app.state, "agent", None)
+            if agent:
+                getattr(agent, name)()
+        return call
+
+    def set_keys():
+        keys = config.settings()
+        hotkey.listen({keys["key_stop"]: on_agent("stop"), keys["key_pause"]: on_agent("toggle_pause")})
+    app = create_app(on_shutdown=close, on_keys=set_keys)
     server = uvicorn.Server(uvicorn.Config(app, host=config.HOST, port=config.PORT,
                                            log_config=None, access_log=False))
 
-    def emergency_stop():
-        agent = getattr(app.state, "agent", None)
-        if agent:
-            agent.stop()
-    hotkey.listen(emergency_stop)
+    set_keys()
     config.get_key("gemini")  # loads the credential store now, so Settings opens quickly
     server.run()
 

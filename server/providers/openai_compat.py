@@ -2,7 +2,7 @@
 import base64
 import json
 
-from .base import EXTRA_TOOLS, SYSTEM_PROMPT, Call, ProviderError, Result, Turn, tool
+from .base import SYSTEM_PROMPT, Call, ProviderError, Result, Turn, function_tools, tool
 
 _N = {"type": "integer", "minimum": 0, "maximum": 999}
 _XY = {"x": _N, "y": _N}
@@ -27,9 +27,16 @@ ACTIONS = [
          {"keys": {"type": "array", "items": {"type": "string"}}}),
     tool("wait", "Wait for the screen to finish loading.", {"seconds": {"type": "integer"}}),
     tool("take_screenshot", "Look at the screen again."),
-    *EXTRA_TOOLS,
 ]
-TOOLS = [{"type": "function", "function": t} for t in ACTIONS]
+
+
+def _tools(screen: bool) -> list[dict]:
+    return [{"type": "function", "function": t} for t in [*(ACTIONS if screen else []), *function_tools(screen)]]
+
+
+def _tokens(response) -> tuple[int, int]:
+    usage = getattr(response, "usage", None)
+    return getattr(usage, "prompt_tokens", 0) or 0, getattr(usage, "completion_tokens", 0) or 0
 
 
 def _client(settings: dict, key: str):
@@ -38,12 +45,16 @@ def _client(settings: dict, key: str):
 
 
 class OpenAICompatSession:
-    def __init__(self, settings: dict, key: str, client=None):
+    def __init__(self, settings: dict, key: str, client=None, screen: bool = True):
         self.client = client or _client(settings, key)
+        self.screen = screen
         self.model = settings["model"]
         self.messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
 
-    def _add_screen(self, text: str, png: bytes) -> None:
+    def _add_screen(self, text: str, png: bytes | None) -> None:
+        if not png:
+            self.messages.append({"role": "user", "content": [{"type": "text", "text": text}]})
+            return
         url = "data:image/png;base64," + base64.b64encode(png).decode()
         self.messages.append({"role": "user", "content": [
             {"type": "text", "text": text}, {"type": "image_url", "image_url": {"url": url}}]})
@@ -52,7 +63,7 @@ class OpenAICompatSession:
             message["content"] = message["content"][:1]  # old screenshots only add cost
 
     def _create(self) -> Turn:
-        response = self.client.chat.completions.create(model=self.model, messages=self.messages, tools=TOOLS)
+        response = self.client.chat.completions.create(model=self.model, messages=self.messages, tools=_tools(self.screen))
         if not response.choices:
             raise ProviderError("The AI service returned an empty answer.")
         message = response.choices[0].message
@@ -68,17 +79,18 @@ class OpenAICompatSession:
             calls.append(Call(c.id, c.function.name, args))
         if not calls and not message.content:
             raise ProviderError("The model stopped without an answer.")
-        return Turn((message.content or "").strip(), calls)
+        return Turn((message.content or "").strip(), calls, _tokens(response))
 
-    def send(self, text: str, png: bytes) -> Turn:
+    def send(self, text: str, png: bytes | None) -> Turn:
         self._add_screen(text, png)
         return self._create()
 
-    def reply(self, results: list[Result], png: bytes) -> Turn:
+    def reply(self, results: list[Result], png: bytes | None) -> Turn:
         for r in results:
             self.messages.append({"role": "tool", "tool_call_id": r.call.id,
                                   "content": json.dumps(r.data, ensure_ascii=False)})
-        self._add_screen("Current screen.", png)
+        if png:
+            self._add_screen("Current screen.", png)
         return self._create()
 
     def close(self) -> None:
@@ -88,3 +100,15 @@ class OpenAICompatSession:
 def check(settings: dict, key: str) -> None:
     client = _client(settings, key)
     client.models.list()
+
+
+def think(settings: dict, key: str, system: str, text: str, images: list[bytes]) -> Turn:
+    content = [{"type": "text", "text": text}]
+    for png in images:
+        content.append({"type": "image_url", "image_url": {
+            "url": "data:image/png;base64," + base64.b64encode(png).decode()}})
+    response = _client(settings, key).chat.completions.create(
+        model=settings["model"], messages=[{"role": "system", "content": system}, {"role": "user", "content": content}])
+    if not response.choices:
+        raise ProviderError("The AI service returned an empty answer.")
+    return Turn((response.choices[0].message.content or "").strip(), [], _tokens(response))

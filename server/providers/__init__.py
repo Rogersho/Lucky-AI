@@ -3,8 +3,8 @@ from . import gemini, openai_compat
 from .base import Blocked, Call, ProviderError, Result, Session, Turn
 
 KINDS = {
-    "gemini": (gemini.GeminiSession, gemini.check),
-    "openai": (openai_compat.OpenAICompatSession, openai_compat.check),
+    "gemini": (gemini.GeminiSession, gemini.check, gemini.think),
+    "openai": (openai_compat.OpenAICompatSession, openai_compat.check, openai_compat.think),
 }
 
 
@@ -16,9 +16,15 @@ def validate(settings: dict, key: str) -> None:
         raise ProviderError(f"Add your {label} API key in Settings.")
 
 
-def create_session(settings: dict, key: str) -> Session:
+def create_session(settings: dict, key: str, screen: bool = True) -> Session:
     validate(settings, key)
-    return KINDS[settings["kind"]][0](settings, key)
+    return KINDS[settings["kind"]][0](settings, key, screen=screen)
+
+
+def think(settings: dict, key: str, system: str, text: str, images: list[bytes]) -> Turn:
+    """One question to an AI, with no tools: used to plan, to check and to read."""
+    validate(settings, key)
+    return KINDS[settings["kind"]][2](settings, key, system, text, images)
 
 
 def check(settings: dict, key: str) -> None:
@@ -63,4 +69,4 @@ def explain(error: Exception) -> str:
     return f"The AI request failed: {detail or type(error).__name__}"
 
 
-__all__ = ["Blocked", "Call", "ProviderError", "Result", "Session", "Turn", "check", "create_session", "explain"]
+__all__ = ["Blocked", "Call", "ProviderError", "Result", "Session", "Turn", "check", "create_session", "explain", "think"]

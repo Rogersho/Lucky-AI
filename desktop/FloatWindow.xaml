@@ -1,5 +1,5 @@
-<Window x:Class="LuckyAI.FloatWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Lucky AI desktop">
-  <Grid x:Name="Root" Width="500" Height="72">
+<local:ClearWindow x:Class="LuckyAI.FloatWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="using:LuckyAI" Title="Lucky AI desktop">
+  <Grid x:Name="Root" RequestedTheme="Dark" HorizontalAlignment="Left" VerticalAlignment="Top" Width="500">
     <Grid.Resources>
       <!-- The text box sits inside the bar, so it draws no box of its own. -->
       <SolidColorBrush x:Key="TextControlBackground" Color="Transparent"/>
@@ -12,19 +12,33 @@
       <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver" Color="#B9C6E6"/>
       <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused" Color="#9FB0D6"/>
     </Grid.Resources>
-    <Border x:Name="Bar" Visibility="Collapsed" Margin="14,13,12,13" CornerRadius="23" Background="#F5081230" BorderBrush="#3C5796" BorderThickness="1">
-      <Grid Padding="56,0,8,0" ColumnSpacing="2">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <Button Width="34" Height="34" Padding="0" CornerRadius="17" Background="Transparent" BorderThickness="0" AutomationProperties.Name="History"><FontIcon Glyph="&#xE81C;" FontSize="15"/></Button>
-        <Button Grid.Column="1" Width="34" Height="34" Padding="0" CornerRadius="17" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Settings"><FontIcon Glyph="&#xE713;" FontSize="15"/></Button>
-        <TextBox x:Name="Ask" Grid.Column="2" VerticalAlignment="Center" FontFamily="{StaticResource Sora}" FontSize="14" BorderThickness="0" PlaceholderText="Ask Lucky AI anything…" KeyDown="OnAskKey"/>
-        <Button Grid.Column="3" Width="34" Height="34" Padding="0" CornerRadius="17" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Send" Click="OnSend"><FontIcon Glyph="&#xE724;" FontSize="15"/></Button>
+    <Grid.RowDefinitions><RowDefinition x:Name="Above" Height="0"/><RowDefinition Height="72"/><RowDefinition x:Name="Below" Height="0"/></Grid.RowDefinitions>
+    <Border x:Name="Panel" Visibility="Collapsed" Margin="14,4,12,4" CornerRadius="18" Background="#0B1430" BorderBrush="#3C5796" BorderThickness="1">
+      <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" Padding="16,14,16,14"><StackPanel x:Name="Items" Spacing="10"/></ScrollViewer>
+    </Border>
+    <Border x:Name="Bar" Grid.Row="1" Visibility="Collapsed" Margin="14,13,12,13" CornerRadius="23" Background="#F5081230" BorderBrush="#3C5796" BorderThickness="1">
+      <Grid Padding="56,0,8,0">
+        <Grid x:Name="AskRow" ColumnSpacing="2">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <Button Width="34" Height="34" Padding="0" CornerRadius="17" Background="Transparent" BorderThickness="0" AutomationProperties.Name="History" ToolTipService.ToolTip="Tasks" Click="OnHistory"><FontIcon Glyph="&#xE81C;" FontSize="15"/></Button>
+          <Button Grid.Column="1" Width="34" Height="34" Padding="0" CornerRadius="17" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Settings" ToolTipService.ToolTip="Settings" Click="OnSettings"><FontIcon Glyph="&#xE713;" FontSize="15"/></Button>
+          <TextBox x:Name="Ask" Grid.Column="2" VerticalAlignment="Center" FontFamily="{StaticResource Sora}" FontSize="14" BorderThickness="0" MaxLength="8000" PlaceholderText="Ask Lucky AI anything…" AutomationProperties.Name="Ask Lucky AI" PreviewKeyDown="OnAskKey" TextChanged="OnAskText"/>
+          <Button Grid.Column="3" Width="34" Height="34" Padding="0" CornerRadius="17" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Send" Click="OnSend"><FontIcon Glyph="&#xE724;" FontSize="15"/></Button>
+        </Grid>
+        <Grid x:Name="WorkRow" Visibility="Collapsed" ColumnSpacing="2">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <TextBlock x:Name="Status" VerticalAlignment="Center" FontFamily="{StaticResource Sora}" FontSize="13" Margin="6,0,4,0" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
+          <Button x:Name="ChangeButton" Grid.Column="1" Width="34" Height="34" Padding="0" CornerRadius="17" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Change" ToolTipService.ToolTip="Change this task" Click="OnChange"><FontIcon Glyph="&#xE70F;" FontSize="14"/></Button>
+          <Button x:Name="PauseButton" Grid.Column="2" Width="34" Height="34" Padding="0" CornerRadius="17" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Pause" Click="OnPause"><FontIcon x:Name="PauseIcon" Glyph="&#xE769;" FontSize="14"/></Button>
+          <Button Grid.Column="3" Width="34" Height="34" Padding="0" CornerRadius="17" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Stop" ToolTipService.ToolTip="Stop" Click="OnStop"><FontIcon Glyph="&#xE71A;" FontSize="14"/></Button>
+        </Grid>
       </Grid>
     </Border>
-    <Grid x:Name="Cat" Width="68" Height="64" HorizontalAlignment="Left" Background="Transparent" AutomationProperties.Name="Lucky AI"
-          PointerPressed="OnPressed" PointerMoved="OnMoved" PointerReleased="OnReleased" PointerCaptureLost="OnCaptureLost" RightTapped="OnMenu">
+    <Grid x:Name="Cat" Grid.Row="1" Width="68" Height="64" HorizontalAlignment="Left" VerticalAlignment="Top" Background="Transparent" AutomationProperties.Name="Lucky AI"
+          PointerPressed="OnPressed" PointerMoved="OnMoved" PointerReleased="OnReleased" PointerCaptureLost="OnCaptureLost" RightTapped="OnMenu" DoubleTapped="OnDouble">
       <Image x:Name="Glow"/>
       <Image x:Name="Face"/>
+      <ProgressRing x:Name="Ring" Width="58" Height="58" IsIndeterminate="False" IsActive="False" Visibility="Collapsed" Foreground="#22D3EE" Margin="0,8,0,0"/>
     </Grid>
   </Grid>
-</Window>
+</local:ClearWindow>

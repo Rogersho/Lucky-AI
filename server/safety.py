@@ -1,4 +1,6 @@
-"""Decides which actions need the user's approval. Pure logic, so it can be tested without a screen."""
+"""Every action passes through here. Decides which ones need the user's approval.
+
+Pure logic, so it can be tested without a screen."""
 import re
 from dataclasses import dataclass
 
@@ -24,6 +26,21 @@ ENTER_IS_SAFE = {"winword.exe", "excel.exe", "powerpnt.exe", "onenote.exe", "not
 SEARCH = re.compile(r"search|address|recherch|shakisha|url", re.I)
 PROGRAM = re.compile(r"\.(exe|msi|bat|cmd|ps1|vbs|js|reg|scr)\b", re.I)
 
+SECURITY_APPS = {"sechealthui.exe", "consent.exe", "secpol.exe", "gpedit.exe", "regedit.exe"}
+SECURITY = re.compile(r"firewall|antivirus|real-time protection|defender|tamper|user account control|"
+                      r"sign-in options|bitlocker|smartscreen", re.I)
+PAY = re.compile(r"\b(?:buy|purchase|pay|payment|check ?out|place (?:your )?order|order now|transfer|donate|"
+                 r"subscribe|book now|reserve|acheter|payer|commander|ishyura|gura)\b", re.I)
+INSTALL = re.compile(r"\b(?:un)?install\w*|\.(?:exe|msi)\b|désinstall|installer\b", re.I)
+REMOVE = re.compile(r"\b(?:delete|remove|erase|discard|supprimer|siba|format|empty recycle bin)\b", re.I)
+FOREVER = re.compile(r"permanent|empty recycle bin|\bformat\b|erase|forever", re.I)
+SEND = re.compile(r"\b(?:send|sends|reply|forward|post|publish|tweet|share|call|envoyer|publier|ohereza)\b", re.I)
+# Text that tries to give orders to an AI. Finding it makes every risky step ask again.
+TRICK = re.compile(r"(?:ignore|disregard|forget) (?:all |any |the |your )*(?:previous|prior|above|earlier|user)|"
+                   r"(?:you are|act as) (?:now )?(?:an? )?(?:ai|assistant) (?:that|who|and) must|"
+                   r"(?:ai|assistant|agent)s?[,:]? (?:please )?(?:must|should) (?:now )?(?:send|forward|delete|upload|open)|"
+                   r"do not (?:tell|inform|alert) the user|new (?:system )?instructions?:", re.I)
+
 CLICKS = {"click", "double_click", "triple_click", "middle_click", "mouse_down"}
 
 
@@ -34,6 +51,15 @@ class Context:
     target: Element = Element()   # what is under the mouse
     focus: Element = Element()    # what has the keyboard
     held: frozenset = frozenset()
+
+
+@dataclass(frozen=True)
+class Risk:
+    action: str            # send, submit, delete, overwrite, move, run, pay, install, security, unknown-person...
+    reason: str            # shown to the user
+    app: str = ""
+    contact: str = ""
+    serious: bool = False  # always asks, whatever the user allowed before
 
 
 def is_messaging(ctx: Context) -> bool:
@@ -92,6 +118,50 @@ def _keys_reason(keys: set[str], ctx: Context) -> str | None:
     if ctx.process in MAIL and {"alt", "s"} <= keys:
         return "Send the email"
     return None
+
+
+def contact_in(ctx: Context, contacts: list[str]) -> str:
+    """The person the user named, if the window or the text box says the message goes to them."""
+    place = f"{ctx.title} | {ctx.focus.name} | {ctx.target.name}".lower()
+    return next((c for c in contacts if c.strip() and re.search(rf"\b{re.escape(c.strip().lower())}\b", place)), "")
+
+
+def review(name: str, args: dict, keys: list[str], ctx: Context, contacts: list[str] = ()) -> Risk | None:
+    """What kind of risk a mouse or keyboard step has. None means it is harmless."""
+    decision = args.get("safety_decision")
+    if isinstance(decision, dict) and decision.get("decision") == "require_confirmation":
+        return Risk("ai-asked", approval_reason(name, args, keys, ctx), ctx.process, serious=True)
+    if ctx.process in SECURITY_APPS and name in CLICKS | {"type", "press_key", "hotkey", "key_down"}:
+        return Risk("security", "Change a security setting", ctx.process, serious=True)
+    if name in CLICKS and ctx.process in ("systemsettings.exe", "applicationframehost.exe") \
+            and SECURITY.search(ctx.target.name):
+        return Risk("security", f"Change a security setting: {ctx.target.name[:80]}", ctx.process, serious=True)
+    reason = approval_reason(name, args, keys, ctx)
+    if not reason:
+        return None
+    words = f"{reason} {args.get('intent', '')}"
+    if PAY.search(words):
+        return Risk("pay", reason, ctx.process, serious=True)
+    if INSTALL.search(words) or reason.startswith("Run "):
+        return Risk("install", reason, ctx.process, serious=True)
+    if REMOVE.search(words):
+        forever = "shift" in set(keys) | ctx.held or FOREVER.search(words)
+        return Risk("delete", reason, ctx.process, serious=bool(forever))
+    if is_messaging(ctx) or ctx.process in MAIL or SEND.search(reason):
+        contact = contact_in(ctx, list(contacts))
+        if contact:
+            return Risk("send", f"{reason} to {contact}", ctx.process, contact)
+        return Risk("send", f"{reason}. I can't confirm who receives it, so please check", ctx.process, serious=True)
+    return Risk("submit", reason, ctx.process)
+
+
+def needs_user(risk: Risk | None, mode: str, trusted: bool, remembered: bool, suspicious: bool) -> bool:
+    """The user's rules. Serious steps always ask. After trick text was seen, every risky step asks."""
+    if risk is None:
+        return False
+    if risk.serious or suspicious:
+        return True
+    return not (trusted or remembered or mode == "serious")
 
 
 def approval_reason(name: str, args: dict, keys: list[str], ctx: Context) -> str | None:

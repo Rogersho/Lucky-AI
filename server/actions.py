@@ -1,11 +1,14 @@
 """Runs one model action on the real desktop."""
+import re
 import time
 
-from . import safety
+from . import private, safety
 from .win import apps, input as inp, screen, uia, windows
 
+LETTER = 0.02  # seconds between letters; Notepad lost some at 0.008
 KEY_ACTIONS = {"press_key", "hotkey", "key_down", "key_up"}
-POINT_ACTIONS = safety.CLICKS | {"right_click", "mouse_up", "move", "scroll"}
+PASSWORD = re.compile(r"pass(word|code|phrase|wort)|mot de passe|contraseña|ijambo.?banga|\bpin\b", re.I)
+INTO_PASSWORD = re.compile(rf"({PASSWORD.pattern})\W+(\w+\W+)?(field|box)", re.I)
 
 
 class Stopped(Exception):
@@ -25,21 +28,26 @@ def keys_of(name: str, args: dict) -> list[str]:
     return [k for part in raw or [] for k in inp.split_combo(str(part))]
 
 
+class Resumed(ActionError):
+    """The user paused in the middle of a step and continued later."""
+
+
+SPEED = {"slow": (1.0, 0.9), "normal": (0.45, 0.45), "fast": (0.12, 0.12)}  # glide, time to read the label
+KEY_NAMES = {"ctrl": "Ctrl", "alt": "Alt", "shift": "Shift", "win": "Win", "enter": "Enter", "esc": "Esc",
+             "pageup": "Page Up", "pagedown": "Page Down", "up": "↑", "down": "↓", "left": "←", "right": "→"}
+
+
 class Desktop:
-    def __init__(self, stop_event, overlay_hwnd=lambda: 0):
-        self.stop = stop_event
+    """The mouse, keyboard and windows. `check` raises when the user stopped or paused."""
+
+    def __init__(self, check, wait, overlay_hwnd=lambda: 0, cue=lambda **_: None, speed="normal"):
+        self.check, self.pause = check, wait
         self.overlay = overlay_hwnd
+        self.cue = cue            # shows the user what is about to happen
+        self.glide, self.show = SPEED.get(speed, SPEED["normal"])
         self.held: list[str] = []
         self.button_held = False
         self.last_typed = ""
-
-    def check(self) -> None:
-        if self.stop.is_set():
-            raise Stopped()
-
-    def pause(self, seconds: float) -> None:
-        if self.stop.wait(seconds):
-            raise Stopped()
 
     def _point(self, args: dict, shot, px="x", py="y") -> tuple[int, int]:
         if args.get(px) is None or args.get(py) is None:
@@ -53,11 +61,15 @@ class Desktop:
         target = uia.Element()
         if name in safety.CLICKS:
             target = uia.element_at(*self._point(args, shot))
-        focus = uia.focused() if name in KEY_ACTIONS or name == "type" else uia.Element()
+        elif name == "click_control":
+            target = uia.find(window.hwnd, str(args.get("name", ""))) or target
+        focus = uia.focused()
         return safety.Context(window.process, window.title, target, focus, frozenset(self.held))
 
     def perform(self, name: str, args: dict, shot, ctx: safety.Context) -> dict:
         self.check()
+        if ctx.process and private.is_private(ctx.title, ctx.process):
+            raise ActionError("The window in front is private. The user does not allow you to use it.")
         handler = getattr(self, f"_do_{name}", None)
         if not handler:
             raise ActionError(f"Unknown action: {name}")
@@ -79,21 +91,39 @@ class Desktop:
             inp.button_up()
 
     # Mouse
-    def _click(self, args, shot, button="left", count=1):
-        x, y = self._point(args, shot)
-        inp.move(x, y)
-        self.check()
+    def _click_at(self, x, y, target=None, intent="", button="left", count=1):
+        verb = "Right-click" if button == "right" else "Double-click" if count == 2 else "Click"
+        label = (target.name if target and target.name and len(target.name) <= 40 else intent)[:60]
+        rect = list(target.rect) if target and target.rect and target.name else [x - 22, y - 22, x + 22, y + 22]
+        if rect[2] - rect[0] > 700 or rect[3] - rect[1] > 300:  # a whole page is no useful outline
+            rect = [x - 22, y - 22, x + 22, y + 22]
+        self.cue(kind="click", rect=rect, label=f"{verb}: {label}" if label else verb)
+        inp.move(x, y, self.glide)
+        self.pause(self.show)
         inp.click(button, count)
+        self.cue(kind="pulse", x=x, y=y)
 
-    def _do_click(self, a, s, c): self._click(a, s)
-    def _do_double_click(self, a, s, c): self._click(a, s, count=2)
-    def _do_triple_click(self, a, s, c): self._click(a, s, count=3)
-    def _do_right_click(self, a, s, c): self._click(a, s, "right")
-    def _do_middle_click(self, a, s, c): self._click(a, s, "middle")
-    def _do_move(self, a, s, c): inp.move(*self._point(a, s))
+    def _click(self, args, shot, ctx, button="left", count=1):
+        self._click_at(*self._point(args, shot), ctx.target, str(args.get("intent", "")), button, count)
+
+    def _do_click(self, a, s, c): self._click(a, s, c)
+    def _do_double_click(self, a, s, c): self._click(a, s, c, count=2)
+    def _do_triple_click(self, a, s, c): self._click(a, s, c, count=3)
+    def _do_right_click(self, a, s, c): self._click(a, s, c, "right")
+    def _do_middle_click(self, a, s, c): self._click(a, s, c, "middle")
+    def _do_move(self, a, s, c): inp.move(*self._point(a, s), self.glide)
+
+    def _do_click_control(self, a, s, c):
+        target = c.target
+        if not target.rect:
+            raise ActionError(f"No visible control is called {a.get('name')!r}. Use list_controls or the picture.")
+        x, y = (target.rect[0] + target.rect[2]) // 2, (target.rect[1] + target.rect[3]) // 2
+        screen.move_aside(self.overlay(), x, y)
+        self._click_at(x, y, target, str(a.get("intent", "")), count=2 if a.get("double") else 1)
+        return {"clicked": target.name[:80], "type": target.kind.removesuffix("Control")}
 
     def _do_mouse_down(self, a, s, c):
-        inp.move(*self._point(a, s))
+        inp.move(*self._point(a, s), self.glide)
         self.check()
         self.button_held = True
         inp.button_down()
@@ -105,7 +135,7 @@ class Desktop:
 
     def _do_drag_and_drop(self, a, s, c):
         start, end = self._point(a, s, "start_x", "start_y"), self._point(a, s, "end_x", "end_y")
-        inp.move(*start)
+        inp.move(*start, self.glide)
         self.check()
         self.button_held = True
         inp.button_down()
@@ -121,19 +151,30 @@ class Desktop:
         direction = str(a.get("direction", "down")).lower()
         if direction not in ("up", "down", "left", "right"):
             raise ActionError("direction must be up, down, left or right.")
-        inp.move(*self._point(a, s))
+        inp.move(*self._point(a, s), self.glide)
         self.check()
         inp.scroll(direction, int(a.get("magnitude_in_pixels") or 300))
 
     # Keyboard
+    @staticmethod
+    def _for_password(intent: str) -> bool:
+        """The click may have missed, and then a password would land in a field where everyone can read it."""
+        return bool(PASSWORD.search(intent)) and (
+            bool(INTO_PASSWORD.search(intent)) or uia.has_password(screen.foreground().hwnd))
+
     def _do_type(self, a, s, c):
-        if c.focus.password:
-            raise ActionError("This is a password field. Ask the user to fill it in themselves.")
+        if c.focus.password or self._for_password(str(a.get("intent", ""))):
+            raise ActionError("Passwords are only typed by the user. Ask the user to fill it in themselves.")
         text = str(a.get("text", "")).replace("\r\n", "\n")
         window = screen.foreground().hwnd
         self.last_typed = text
-        for char in text:
-            self.check()
+        self.cue(kind="typing", text=text[:120])
+        for n, char in enumerate(text):
+            try:
+                self.check()
+            except Resumed:
+                raise Resumed(f"The user paused while you typed. {n} of {len(text)} characters are in the field. "
+                              "Look at it before you go on.") from None
             if screen.foreground().hwnd != window:
                 raise ActionError("Another window took focus, so typing stopped partway. Check the screen.")
             if char == "\n":
@@ -143,10 +184,24 @@ class Desktop:
                 inp.press(["tab"])
             else:
                 inp.type_char(char)
-            time.sleep(0.008)
+            time.sleep(LETTER)
+        missing = self._lost_letters(text)
+        if missing:
+            return missing  # Enter would send the damaged text
         if a.get("press_enter"):
-            self.check()
-            inp.press(["enter"])
+            self._press(["enter"])
+
+    @staticmethod
+    def _lost_letters(text: str) -> dict:
+        """A busy app can drop letters. Look at the field itself when Windows can read it."""
+        def plain(value): return "".join(value.split())
+        for _ in range(4):
+            time.sleep(0.15)
+            now = uia.focused_text()
+            if now is None or plain(text) in plain(now):
+                return {}
+        return {"warning": "The field does not hold exactly what you typed. Letters may be lost, or the app changed them. "
+                           "Enter was not pressed. Look, and correct it if it is wrong.", "field_says": now[-300:]}
 
     def _do_press_key(self, a, s, c): self._press(keys_of("press_key", a))
     def _do_hotkey(self, a, s, c): self._press(keys_of("hotkey", a))
@@ -154,6 +209,8 @@ class Desktop:
     def _press(self, keys):
         if not keys:
             raise ActionError("No key was given.")
+        self.cue(kind="keys", keys=[KEY_NAMES.get(k, k.upper() if len(k) <= 3 else k.title()) for k in keys])
+        self.pause(self.show / 2)
         inp.press(keys)
 
     def _do_key_down(self, a, s, c):
@@ -182,9 +239,7 @@ class Desktop:
                 raise ActionError("That tab is hidden. Use ctrl+tab to reach it.")
             x, y = (r.left + r.right) // 2, (r.top + r.bottom) // 2
             screen.move_aside(self.overlay(), x, y)
-            inp.move(x, y)
-            self.check()
-            inp.click()
+            self._click_at(x, y, None, item.title)
         self.pause(0.6)
         return {"switched_to": item.title}
 
@@ -198,6 +253,8 @@ class Desktop:
         return {"open": windows.describe(windows.everything())}
 
     def _do_open_app(self, a, s, c):
+        if private.is_private(str(a.get("name", ""))):
+            raise ActionError("The user marked this app as private.")
         already = None if a.get("new_window") else windows.match_app(str(a.get("name", "")), windows.windows())
         if already:
             return {**self._switch(already), "note": "It was already open."}
@@ -206,6 +263,8 @@ class Desktop:
         return {"opened": opened}
 
     def _do_open_url(self, a, s, c):
+        if private.is_private(str(a.get("url", ""))):
+            raise ActionError("The user marked this site as private.")
         already = None if a.get("new_tab") else windows.match_site(str(a.get("url", "")), windows.everything())
         if already:
             return {**self._switch(already), "note": "This site was already open in a tab. Continue there. "

@@ -103,7 +103,8 @@ def cpu_seconds(pid):
 
 
 def launch(exe, dotnet, visible):
-    env = {**os.environ, "DOTNET_ROOT": str(Path(dotnet).parent), "LUCKY_AI_VISIBLE_TEST": "1" if visible else "0"}
+    env = {**os.environ, "DOTNET_ROOT": str(Path(dotnet).parent), "LUCKY_AI_VISIBLE_TEST": "1" if visible else "0",
+           "LUCKY_AI_SERVER": "127.0.0.1:9?test"}  # no server, so nothing of the user is opened or changed
     p = subprocess.Popen([exe], env=env)
     return p, window_of(p.pid)
 

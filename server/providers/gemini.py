@@ -2,12 +2,7 @@
 import base64
 import json
 
-from .base import EXTRA_TOOLS, SYSTEM_PROMPT, Blocked, Call, ProviderError, Result, Turn
-
-TOOLS = [
-    {"type": "computer_use", "environment": "desktop", "enable_prompt_injection_detection": True},
-    *({"type": "function", **t} for t in EXTRA_TOOLS),
-]
+from .base import SYSTEM_PROMPT, Blocked, Call, ProviderError, Result, Turn, function_tools
 
 
 def _client(key: str):
@@ -20,11 +15,20 @@ def _client(key: str):
 APPROVE_ALL_POLICIES = ["communication_tool", "data_modification"]
 
 
-def _tools(scan: bool, approve_all: bool) -> list[dict]:
-    control = {**TOOLS[0], "enable_prompt_injection_detection": scan}
+def _tools(scan: bool, approve_all: bool, screen: bool = True) -> list[dict]:
+    functions = [{"type": "function", **t} for t in function_tools(screen)]
+    if not screen:
+        return functions
+    control = {"type": "computer_use", "environment": "desktop", "enable_prompt_injection_detection": scan}
     if approve_all:
         control["disabled_safety_policies"] = APPROVE_ALL_POLICIES
-    return [control, *TOOLS[1:]]
+    return [control, *functions]
+
+
+def _tokens(result) -> tuple[int, int]:
+    usage = getattr(result, "usage", None)
+    count = lambda name: getattr(usage, name, None) or 0
+    return count("total_input_tokens"), count("total_output_tokens") + count("total_thought_tokens")
 
 
 def _image(png: bytes) -> dict:
@@ -33,8 +37,9 @@ def _image(png: bytes) -> dict:
 
 
 class GeminiSession:
-    def __init__(self, settings: dict, key: str, client=None):
+    def __init__(self, settings: dict, key: str, client=None, screen: bool = True):
         self.client = client or _client(key)
+        self.screen = screen
         self.model = settings["model"]
         self.ids: list[str] = []
         self.closed = False
@@ -43,7 +48,7 @@ class GeminiSession:
 
     def _create(self, content: list[dict], scan: bool = True) -> Turn:
         self.last = content
-        tools = _tools(scan, self.approve_all)
+        tools = _tools(scan, self.approve_all, self.screen)
         extra = {"previous_interaction_id": self.ids[-1]} if self.ids else {}
         for attempt in (1, 2):
             try:
@@ -53,7 +58,7 @@ class GeminiSession:
                 break
             except Exception as error:
                 if getattr(error, "status_code", None) == 400 and "safety violation" in str(error).lower():
-                    raise Blocked("Gemini's safety check refused this request, so nothing was done. Try with "
+                    raise Blocked("Gemini's safety check refused this request, so I stopped there. Try with "
                                   "another window in front, reword it, or choose another model.") from error
                 # Asking again is safe: nothing happens on the computer until an answer arrives.
                 busy = "Timeout" in type(error).__name__ or getattr(error, "status_code", None) == 503
@@ -71,15 +76,16 @@ class GeminiSession:
                 text += [c.text for c in step.content or [] if c.type == "text"]
         if not calls and not text:
             raise ProviderError(f"Gemini stopped without an answer (status: {getattr(result, 'status', 'unknown')}).")
-        return Turn(" ".join(text).strip(), calls)
+        return Turn(" ".join(text).strip(), calls, _tokens(result))
 
-    def send(self, text: str, png: bytes) -> Turn:
-        return self._create([{"type": "text", "text": text}, _image(png)])
+    def send(self, text: str, png: bytes | None) -> Turn:
+        return self._create([{"type": "text", "text": text}, *([_image(png)] if png else [])])
 
-    def reply(self, results: list[Result], png: bytes) -> Turn:
+    def reply(self, results: list[Result], png: bytes | None) -> Turn:
+        image = [_image(png)] if png else []
         return self._create([{
             "type": "function_result", "name": r.call.name, "call_id": r.call.id,
-            "result": [{"type": "text", "text": json.dumps(r.data, ensure_ascii=False)}, _image(png)],
+            "result": [{"type": "text", "text": json.dumps(r.data, ensure_ascii=False)}, *image],
         } for r in results])
 
     def retry_blocked(self) -> Turn:
@@ -103,3 +109,14 @@ class GeminiSession:
 def check(settings: dict, key: str) -> None:
     client = _client(key)  # keep a reference: the SDK closes the connection when it is dropped
     client.models.get(model=settings["model"])
+
+
+def think(settings: dict, key: str, system: str, text: str, images: list[bytes]) -> Turn:
+    """One question without tools. Nothing is stored at Google."""
+    client = _client(key)
+    result = client.interactions.create(
+        model=settings["model"], system_instruction=system, store=False, timeout=60,
+        input=[{"type": "text", "text": text}, *(_image(png) for png in images)])
+    answer = " ".join(c.text for step in result.steps or [] if step.type == "model_output"
+                      for c in step.content or [] if c.type == "text")
+    return Turn(answer.strip(), [], _tokens(result))

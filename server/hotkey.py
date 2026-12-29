@@ -1,20 +1,56 @@
-"""Ctrl+Alt+X stops Lucky AI from anywhere, even if the floating bar has frozen."""
+"""The stop and pause keys. They work from anywhere, even if Lucky AI's window has frozen."""
 import ctypes
 import logging
+import re
 import threading
 from ctypes import wintypes
 
-MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, WM_HOTKEY = 0x1, 0x2, 0x4000, 0x0312
+MODS, NOREPEAT, WM_HOTKEY, WM_QUIT = {"alt": 0x1, "ctrl": 0x2, "shift": 0x4}, 0x4000, 0x0312, 0x0012
+log = logging.getLogger("lucky_ai")
+_thread: threading.Thread | None = None
+_thread_id = 0
 
 
-def listen(callback) -> None:
+def parse(text: str) -> tuple[int, int] | None:
+    """'ctrl+alt+x' -> (modifiers, key code). At least one of ctrl and alt, so normal typing never triggers it."""
+    *mods, key = [p.strip().lower() for p in text.split("+")] or [""]
+    if not set(mods) & {"ctrl", "alt"} or not set(mods) <= set(MODS):
+        return None
+    if re.fullmatch(r"[a-z0-9]", key):
+        code = ord(key.upper())
+    elif match := re.fullmatch(r"f([1-9]|1[0-2])", key):
+        code = 0x6F + int(match[1])
+    else:
+        return None
+    return sum(MODS[m] for m in set(mods)), code
+
+
+def listen(keys: dict) -> None:
+    """keys: {'ctrl+alt+x': function}. Calling it again replaces the old keys."""
+    global _thread
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    if _thread and _thread.is_alive():
+        user32.PostThreadMessageW(_thread_id, WM_QUIT, 0, 0)
+        _thread.join(2)
+    ready = threading.Event()
+
     def loop():
-        user32 = ctypes.WinDLL("user32", use_last_error=True)
-        if not user32.RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, ord("X")):
-            logging.getLogger("lucky_ai").error("Ctrl+Alt+X is already used by another app.")
-            return
+        global _thread_id
+        _thread_id = ctypes.windll.kernel32.GetCurrentThreadId()
+        calls = {}
+        for number, (text, call) in enumerate(keys.items(), 1):
+            parsed = parse(text)
+            if parsed and user32.RegisterHotKey(None, number, parsed[0] | NOREPEAT, parsed[1]):
+                calls[number] = call
+            else:
+                log.error("The key %s is already used by another app.", text)
+        ready.set()
         message = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
-            if message.message == WM_HOTKEY:
-                callback()
-    threading.Thread(target=loop, daemon=True).start()
+            if message.message == WM_HOTKEY and message.wParam in calls:
+                calls[message.wParam]()
+        for number in calls:
+            user32.UnregisterHotKey(None, number)
+    _thread = threading.Thread(target=loop, daemon=True)
+    _thread.start()
+    ready.wait(2)

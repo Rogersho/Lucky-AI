@@ -7,17 +7,15 @@ from starlette.websockets import WebSocketDisconnect
 
 from server import config
 from server.app import create_app
+from tests.conftest import REAL_GET_KEY
 from server.providers import Blocked, Call, Result
 from server.providers.gemini import GeminiSession
 from server.providers.openai_compat import KEEP_IMAGES, OpenAICompatSession
 
 
 @pytest.fixture
-def api(tmp_path, monkeypatch):
+def api(monkeypatch):
     keys = {}
-    monkeypatch.setattr(config, "DATA", tmp_path)
-    monkeypatch.setattr(config, "FILE", tmp_path / "config.json")
-    monkeypatch.setattr(config, "TOKEN_FILE", tmp_path / "token")
     monkeypatch.setattr(config, "get_key", lambda p: keys.get(p, ""))
     monkeypatch.setattr(config, "set_key", keys.__setitem__)
     with TestClient(create_app()) as client:
@@ -52,8 +50,7 @@ def test_switch_provider_and_key_is_never_returned(api):
 def test_history_is_saved_and_cleared(api):
     client, auth = api
     from server import history
-    history.record({"type": "started", "text": "open x"})
-    history.record({"type": "finished", "outcome": "done", "text": "ok"})
+    history.create("open x")
     assert client.get("/api/history").status_code == 401
     assert client.get("/api/history", headers=auth).json()[0]["command"] == "open x"
     assert client.delete("/api/history", headers=auth).json() == [] and history.load() == []
@@ -120,7 +117,29 @@ def test_gemini_scan_is_off_for_one_retry_only():
     assert scans == [True, False, True]
 
 
+def test_settings_are_checked_and_merged(api):
+    client, auth = api
+    put = lambda **body: client.put("/api/settings", json=body, headers=auth)
+    assert put(speed="slow").json()["speed"] == "slow" and config.settings()["mode"] == "careful"
+    for bad in ({"speed": "x"}, {"folder": "relative"}, {"key_stop": "a"}, {"key_stop": "ctrl+alt+p"}, {"day_cost": -1}):
+        assert put(**bad).status_code == 422
+    assert put(private_apps=["My Bank"]).status_code == 200
+    from server import private
+    assert private.is_private("my bank - chrome") and not private.is_private("Notepad")
+
+
+def test_every_new_address_needs_the_token(api):
+    client, _ = api
+    for route in client.app.routes:
+        for method in getattr(route, "methods", None) or []:
+            path = route.path.replace("{task}", "1").replace("{row}", "1").replace("{name}", "facts") \
+                .replace("{provider_id}", "gemini").replace("{day}", "")
+            if path.startswith("/api") and method != "HEAD":
+                assert client.request(method, path).status_code == 401, (method, path)
+
+
 def test_key_saved_under_the_old_name_is_moved(monkeypatch):
+    monkeypatch.setattr(config, "get_key", REAL_GET_KEY)
     saved = {("Teta", "gemini"): "k"}
     monkeypatch.setattr(config.keyring, "get_password", lambda s, p: saved.get((s, p)))
     monkeypatch.setattr(config.keyring, "set_password", lambda s, p, k: saved.__setitem__((s, p), k))
@@ -129,3 +148,12 @@ def test_key_saved_under_the_old_name_is_moved(monkeypatch):
     assert saved == {("Lucky AI", "gemini"): "k"}
     config.set_key("gemini", "")
     assert config.get_key("gemini") == "" and not saved
+
+
+def test_a_lesson_is_reviewed_and_saved(api):
+    client, head = api
+    body = {"name": "Greet", "command": "Greet someone", "steps": ["In A: type [person]", " "], "parts": []}
+    assert client.post("/api/record/save", json=body, headers=head).status_code == 200
+    saved = client.get("/api/lists/saved", headers=head).json()[0]
+    assert saved["command"] == "Greet someone [person]" and saved["plan"]["shown"] == ["In A: type [person]"]
+    assert client.post("/api/record/stop?keep=false", headers=head).json() == {"steps": []}

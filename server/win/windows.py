@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 
 import uiautomation as auto
 
+from .. import private
 from . import input as inp
 from .screen import _process_name, foreground
 
@@ -16,7 +17,8 @@ dwmapi = ctypes.WinDLL("dwmapi")
 ENUM = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe"}
 PRIVATE = re.compile(r"incognito|inprivate|private browsing", re.I)
-OWN = {"python.exe", "pythonw.exe"}
+OWN = {"python.exe", "pythonw.exe", "luckyai.exe"}
+OWN_TITLES = ("Program Manager", "Lucky AI", "Lucky AI settings")
 
 
 @dataclass(frozen=True)
@@ -28,8 +30,8 @@ class Open:
     control: object = None
 
 
-def windows() -> list[Open]:
-    """Visible top-level windows, front to back. Private browser windows are left out."""
+def all_windows() -> list[Open]:
+    """Visible top-level windows, front to back."""
     found = []
 
     def visit(hwnd, _):
@@ -39,12 +41,20 @@ def windows() -> list[Open]:
         dwmapi.DwmGetWindowAttribute(wintypes.HWND(hwnd), 14, ctypes.byref(cloaked), 4)
         style = user32.GetWindowLongW(wintypes.HWND(hwnd), -20)
         if (title.value and user32.IsWindowVisible(wintypes.HWND(hwnd)) and not cloaked.value
-                and not style & 0x80 and title.value not in ("Program Manager", "Lucky AI", "Lucky AI settings")
-                and not PRIVATE.search(title.value)):
+                and not style & 0x80 and title.value not in OWN_TITLES):
             found.append(Open(title.value, hwnd, _process_name(hwnd)))
         return True
     user32.EnumWindows(ENUM(visit), 0)
-    return found
+    return [w for w in found if w.process != "luckyai.exe"]
+
+
+def hidden(window: Open) -> bool:
+    return bool(PRIVATE.search(window.title)) or private.is_private(window.title, window.process)
+
+
+def windows() -> list[Open]:
+    """The windows Lucky AI may know about. Private browsing and the user's private apps are left out."""
+    return [w for w in all_windows() if not hidden(w)]
 
 
 def tabs(window: Open, budget=2.0) -> list[Open]:
@@ -73,7 +83,7 @@ def everything() -> list[Open]:
     for window in windows():
         items.append(window)
         if window.process in BROWSERS:
-            items += tabs(window)
+            items += [t for t in tabs(window) if not hidden(t)]
     return items
 
 

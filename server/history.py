@@ -1,18 +1,17 @@
-"""Lucky AI's memory: recent tasks, step by step, kept only on this computer in one SQLite file.
+"""Memory: tasks, proof, facts about the user, saved tasks, permissions and cost. One private SQLite file.
 
 Saved after every step, so an interrupted task can be continued even after a crash or restart."""
 import json
 import logging
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import date, datetime
 
 from . import config
 
-log = logging.getLogger("lucky_ai.history")
-LIMIT = 50
-REMEMBER = 6       # tasks given to the AI
-DETAILED = 2       # of those, how many include their steps
+log = logging.getLogger("lucky_ai.memory")
+LIMIT = 200
+REMEMBER = 8       # tasks given to the AI
 SCHEMA = (
     "CREATE TABLE tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, time TEXT NOT NULL, command TEXT NOT NULL, "
     "outcome TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '', forgotten INTEGER NOT NULL DEFAULT 0)",
@@ -20,7 +19,24 @@ SCHEMA = (
     "task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, text TEXT NOT NULL)",
     "CREATE INDEX steps_by_task ON steps(task_id)",
 )
-_current = None    # the task that is running now
+SECOND = (  # version 2: the brain
+    "ALTER TABLE tasks ADD COLUMN plan TEXT NOT NULL DEFAULT '{}'",
+    "ALTER TABLE tasks ADD COLUMN cost REAL NOT NULL DEFAULT 0",
+    "ALTER TABLE tasks ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE tasks ADD COLUMN seconds REAL NOT NULL DEFAULT 0",
+    "ALTER TABLE tasks ADD COLUMN unpriced INTEGER NOT NULL DEFAULT 0",
+    "CREATE TABLE usage (day TEXT PRIMARY KEY, cost REAL NOT NULL, tokens INTEGER NOT NULL)",
+    "CREATE TABLE facts (id INTEGER PRIMARY KEY AUTOINCREMENT, time TEXT NOT NULL, text TEXT NOT NULL UNIQUE)",
+    "CREATE TABLE saved (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE, "
+    "command TEXT NOT NULL, plan TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0)",
+    "CREATE TABLE permissions (id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, app TEXT NOT NULL, "
+    "contact TEXT NOT NULL DEFAULT '', UNIQUE(action, app, contact))",
+    "CREATE TABLE app_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, app TEXT NOT NULL, note TEXT NOT NULL, "
+    "UNIQUE(app, note))",
+    "CREATE TABLE changes (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL, kind TEXT NOT NULL, "
+    "path TEXT NOT NULL, other TEXT NOT NULL DEFAULT '', undone INTEGER NOT NULL DEFAULT 0)",
+)
+RUNNING = ("queued", "working")
 
 
 def _old_file():
@@ -31,10 +47,18 @@ def _backup():
     return config.DATA / "history.json.bak"
 
 
+def _set_aside_if_damaged() -> None:
+    """A damaged memory must not stop Lucky AI. It is kept beside the new one, never deleted."""
+    file = config.DATA / "memory.db"
+    if file.exists() and file.stat().st_size and file.read_bytes()[:16] != b"SQLite format 3\0":
+        log.error("The memory file is damaged. A new one was started.")
+        file.replace(config.DATA / f"memory-damaged-{datetime.now():%Y%m%d-%H%M%S}.db")
+
+
 @contextmanager
 def _db():
     """One short transaction. Each call has its own connection, because several threads use the memory."""
-    config.DATA.mkdir(exist_ok=True)
+    config.DATA.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(config.DATA / "memory.db", timeout=10, isolation_level=None)
     try:
         db.row_factory = sqlite3.Row
@@ -42,12 +66,15 @@ def _db():
         db.execute("PRAGMA secure_delete = ON")  # cleared history must really be gone
         db.execute("BEGIN IMMEDIATE")
         try:
-            new = db.execute("PRAGMA user_version").fetchone()[0] == 0
-            if new:
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version == 0:
                 for statement in SCHEMA:
                     db.execute(statement)
                 _import_old(db)
-                db.execute("PRAGMA user_version = 1")
+            if version < 2:
+                for statement in SECOND:
+                    db.execute(statement)
+                db.execute("PRAGMA user_version = 2")
             yield db
             db.execute("COMMIT")
         except BaseException:
@@ -71,76 +98,84 @@ def _import_old(db) -> None:
         db.executemany("INSERT INTO steps (task_id, text) VALUES (?, ?)", [(task, s) for s in item.get("steps", [])])
 
 
-def load() -> list[dict]:
-    """Newest first."""
+def _now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+# Tasks
+def create(command: str) -> int:
     with _db() as db:
-        items = [dict(row) for row in db.execute("SELECT * FROM tasks ORDER BY id DESC")]
-        steps = {item["id"]: [] for item in items}
-        for row in db.execute("SELECT task_id, text FROM steps ORDER BY id"):
-            steps[row["task_id"]].append(row["text"])
+        task = db.execute("INSERT INTO tasks (time, command, outcome) VALUES (?, ?, 'working')",
+                          (_now(), command)).lastrowid
+        db.execute("DELETE FROM tasks WHERE id NOT IN (SELECT id FROM tasks ORDER BY id DESC LIMIT ?)", (LIMIT,))
+    return task
+
+
+def update(task: int, **fields) -> None:
+    allowed = {"command", "outcome", "answer", "plan", "cost", "tokens", "seconds", "unpriced"}
+    assert set(fields) <= allowed
+    if "plan" in fields:
+        fields["plan"] = json.dumps(fields["plan"], ensure_ascii=False)
+    with _db() as db:
+        db.execute(f"UPDATE tasks SET {', '.join(f'{f} = ?' for f in fields)} WHERE id = ?", (*fields.values(), task))
+
+
+def add_step(task: int, text: str) -> int | None:
+    with _db() as db:
+        if db.execute("SELECT 1 FROM tasks WHERE id = ?", (task,)).fetchone():  # cleared while it was running?
+            return db.execute("INSERT INTO steps (task_id, text) VALUES (?, ?)", (task, text)).lastrowid
+
+
+def change_step(step: int | None, text: str) -> None:
+    if step:
+        with _db() as db:
+            db.execute("UPDATE steps SET text = ? WHERE id = ?", (text, step))
+
+
+def _tasks(where: str = "", values=(), limit: int = LIMIT) -> list[dict]:
+    with _db() as db:
+        items = [dict(r) for r in db.execute(f"SELECT * FROM tasks {where} ORDER BY id DESC LIMIT ?", (*values, limit))]
+        for item in items:
+            item["steps"] = [r["text"] for r in db.execute(
+                "SELECT text FROM steps WHERE task_id = ? ORDER BY id", (item["id"],))]
+            item["can_undo"] = bool(db.execute(
+                "SELECT 1 FROM changes WHERE task_id = ? AND undone = 0", (item["id"],)).fetchone())
     for item in items:
-        item["steps"] = steps[item["id"]]
         item["forgotten"] = bool(item["forgotten"])
+        item["plan"] = json.loads(item["plan"])
     return items
 
 
-def record(event: dict) -> None:
-    """Follow the agent's events. A task counts as interrupted until it reports how it ended."""
-    try:
-        _record(event)
-    except (sqlite3.Error, OSError) as error:
-        log.error("Could not save the task: %s", type(error).__name__)  # the task itself goes on
+def load() -> list[dict]:
+    """Newest first."""
+    return _tasks()
 
 
-def _record(event: dict) -> None:
-    global _current
-    kind = event["type"]
-    if kind == "started":
-        _current = None
-        with _db() as db:
-            task = db.execute("INSERT INTO tasks (time, command, outcome) VALUES (?, ?, 'interrupted')", (
-                datetime.now().isoformat(timespec="seconds"), event["text"])).lastrowid
-            db.execute("DELETE FROM tasks WHERE id NOT IN (SELECT id FROM tasks ORDER BY id DESC LIMIT ?)", (LIMIT,))
-        _current = task
-        return
-    if _current is None or kind not in ("step", "step_done", "finished", "plan", "plan_shown", "plan_closed",
-                                        "reply", "auto_approved"):
-        return
+def get(task: int) -> dict | None:
+    return next(iter(_tasks("WHERE id = ?", (task,))), None)
+
+
+def interrupted() -> None:
+    """At startup: whatever was still running did not finish."""
+    _set_aside_if_damaged()
     with _db() as db:
-        if not db.execute("SELECT 1 FROM tasks WHERE id = ?", (_current,)).fetchone():
-            return  # cleared while it was running
+        db.execute("UPDATE tasks SET outcome = 'interrupted' WHERE outcome IN ('queued', 'working')")
 
-        def add(text):
-            db.execute("INSERT INTO steps (task_id, text) VALUES (?, ?)", (_current, text))
 
-        def change_last(change):
-            last = db.execute("SELECT id, text FROM steps WHERE task_id = ? ORDER BY id DESC", (_current,)).fetchone()
-            if last:
-                db.execute("UPDATE steps SET text = ? WHERE id = ?", (change(last["text"]), last["id"]))
-            return last and last["text"]
-        if kind == "auto_approved":
-            # Goes before the step it belongs to, so the step keeps its place as the latest one.
-            note = f"[approved automatically] {event['text']}"
-            add(change_last(lambda _: note) or note)
-        elif kind == "step":
-            add(f"[not finished] {event['action']}: {event['text']}")
-        elif kind == "step_done":
-            change_last(lambda text: text.replace("[not finished]", "[ok]" if event["ok"] else "[failed]", 1))
-        elif kind in ("plan", "plan_shown"):
-            add(f"[plan] {event['text']}")
-        elif kind == "plan_closed" and event["agreed"]:
-            add("[user agreed to the plan]")
-        elif kind == "reply":
-            add(f"[user replied] {event['text']}")
-        elif kind == "finished":
-            db.execute("UPDATE tasks SET outcome = ?, answer = ? WHERE id = ?",
-                       (event["outcome"], event["text"], _current))
+def unfinished() -> list[dict]:
+    return [t for t in _tasks("WHERE outcome IN ('interrupted', 'partial', 'error', 'stopped')", limit=20)
+            if t["plan"].get("parts") and not all(p["done"] for p in t["plan"]["parts"]) and not t["forgotten"]]
 
 
 def forget() -> None:
     """Start a new conversation: keep the list for the user, but stop giving these tasks to the AI."""
     with _db() as db:
         db.execute("UPDATE tasks SET forgotten = 1")
+
+
+def delete(task: int) -> None:
+    with _db() as db:
+        db.execute("DELETE FROM tasks WHERE id = ?", (task,))
 
 
 def clear() -> None:
@@ -150,13 +185,118 @@ def clear() -> None:
     _backup().unlink(missing_ok=True)
 
 
-def notes(skip_current: bool = True) -> str:
-    """The memory given to the AI, oldest first so the last entry is the latest task."""
-    items = [i for i in load()[1 if skip_current else 0:] if not i["forgotten"]][:REMEMBER]
+def notes(skip: int = 0) -> str:
+    """The recent conversation given to the AI, oldest first so the last entry is the latest task."""
     lines = []
-    for index, item in reversed(list(enumerate(items))):
-        lines.append(f"- {item['time'][:16]} | asked: {item['command'][:500]} | {item['outcome']}"
-                     + (f" | {item['answer'][:300]}" if item["answer"] else ""))
-        if index < DETAILED:
-            lines += [f"    {s[:200]}" for s in item["steps"][-20:]]
+    for item in reversed([t for t in _tasks("WHERE forgotten = 0 AND id != ?", (skip,), REMEMBER)]):
+        lines.append(f"- task {item['id']} at {item['time'][:16]} | user: {item['command'][:400]} | {item['outcome']}"
+                     + (f" | you: {item['answer'][:400]}" if item["answer"] else ""))
+        for part in item["plan"].get("parts", []):
+            lines.append(f"    [{'x' if part['done'] else ' '}] {part['title'][:150]}")
     return "\n".join(lines)
+
+
+# Cost
+def add_usage(task: int, tokens: tuple[int, int], cost: float | None) -> None:
+    total = sum(tokens)
+    with _db() as db:
+        db.execute("UPDATE tasks SET cost = cost + ?, tokens = tokens + ?, unpriced = unpriced + ? WHERE id = ?",
+                   (cost or 0, total, cost is None, task))
+        db.execute("INSERT INTO usage VALUES (?, ?, ?) ON CONFLICT(day) DO UPDATE SET cost = cost + excluded.cost, "
+                   "tokens = tokens + excluded.tokens", (date.today().isoformat(), cost or 0, total))
+
+
+def today() -> dict:
+    with _db() as db:
+        row = db.execute("SELECT cost, tokens FROM usage WHERE day = ?", (date.today().isoformat(),)).fetchone()
+    return dict(row) if row else {"cost": 0.0, "tokens": 0}
+
+
+# Simple lists the user can see, edit and delete
+LISTS = {"facts": "text", "permissions": "action, app, contact", "app_notes": "app, note",
+         "saved": "name, command, plan"}
+
+
+def rows(table: str) -> list[dict]:
+    assert table in LISTS
+    with _db() as db:
+        items = [dict(r) for r in db.execute(f"SELECT * FROM {table} ORDER BY id")]
+    for item in items:
+        if "plan" in item:
+            item["plan"] = json.loads(item["plan"])
+    return items
+
+
+def remove(table: str, row: int) -> None:
+    assert table in LISTS
+    with _db() as db:
+        db.execute(f"DELETE FROM {table} WHERE id = ?", (row,))
+
+
+def remember(text: str, replaces: int = 0) -> None:
+    text = " ".join(text.split())[:300]
+    with _db() as db:
+        if replaces:
+            db.execute("DELETE FROM facts WHERE id = ?", (replaces,))
+        if text:
+            db.execute("INSERT OR IGNORE INTO facts (time, text) VALUES (?, ?)", (_now(), text))
+
+
+def facts() -> str:
+    return "\n".join(f"- ({f['id']}) {f['text']}" for f in rows("facts")[-60:])
+
+
+def allow(action: str, app: str, contact: str = "") -> None:
+    with _db() as db:
+        db.execute("INSERT OR IGNORE INTO permissions (action, app, contact) VALUES (?, ?, ?)",
+                   (action, app, contact.lower()))
+
+
+def allowed(action: str, app: str, contact: str = "") -> bool:
+    with _db() as db:
+        return bool(db.execute("SELECT 1 FROM permissions WHERE action = ? AND app = ? AND contact = ?",
+                               (action, app, contact.lower())).fetchone())
+
+
+def note_app(app: str, note: str) -> None:
+    with _db() as db:
+        db.execute("INSERT OR IGNORE INTO app_notes (app, note) VALUES (?, ?)", (app.lower(), " ".join(note.split())[:200]))
+        db.execute("DELETE FROM app_notes WHERE app = ? AND id NOT IN (SELECT id FROM app_notes WHERE app = ? "
+                   "ORDER BY id DESC LIMIT 6)", (app.lower(), app.lower()))
+
+
+def app_notes(*apps: str) -> str:
+    wanted = {a.lower().removesuffix(".exe") for a in apps if a}
+    return "\n".join(f"- {n['app']}: {n['note']}" for n in rows("app_notes")
+                     if n["app"].removesuffix(".exe") in wanted)
+
+
+def save_task(name: str, command: str, plan: dict) -> None:
+    with _db() as db:
+        db.execute("INSERT INTO saved (name, command, plan) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET "
+                   "command = excluded.command, plan = excluded.plan",
+                   (" ".join(name.split())[:80], command, json.dumps(plan, ensure_ascii=False)))
+
+
+def used_saved(row: int) -> None:
+    with _db() as db:
+        db.execute("UPDATE saved SET used = used + 1 WHERE id = ?", (row,))
+
+
+# File changes, for Undo
+def add_change(task: int, kind: str, path: str, other: str = "") -> int:
+    with _db() as db:
+        return db.execute("INSERT INTO changes (task_id, kind, path, other) VALUES (?, ?, ?, ?)",
+                          (task, kind, path, other)).lastrowid
+
+
+def changes(task: int) -> list[dict]:
+    """Not undone yet, newest first."""
+    with _db() as db:
+        return [dict(r) for r in db.execute(
+            "SELECT * FROM changes WHERE task_id = ? AND undone = 0 ORDER BY id DESC", (task,))]
+
+
+def mark_undone(change: int) -> None:
+    with _db() as db:
+        db.execute("UPDATE changes SET undone = 1 WHERE id = ?", (change,))

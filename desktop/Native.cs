@@ -20,11 +20,17 @@ internal static class Native
     [DllImport("user32.dll")] public static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int w, int h, uint flags);
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out Point point);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(nint hwnd, out Rect rect);
+    [DllImport("user32.dll", EntryPoint = "FindWindowW", CharSet = CharSet.Unicode)] static extern nint FindWindow(string name, string? title);
+    /// <summary>The height a taskbar at the bottom takes, also one that hides itself and is not in the work area.</summary>
+    public static int HiddenTaskbar(int workBottom, int screenBottom) =>
+        workBottom == screenBottom && GetWindowRect(FindWindow("Shell_TrayWnd", null), out var r) && r.Right - r.Left > r.Bottom - r.Top
+            && r.Bottom >= screenBottom ? r.Bottom - r.Top : 0;
     [DllImport("user32.dll")] public static extern bool GetClientRect(nint hwnd, out Rect rect);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(nint hwnd);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(nint hwnd);
     [DllImport("user32.dll")] public static extern bool SetWindowDisplayAffinity(nint hwnd, uint affinity);
     [DllImport("user32.dll")] public static extern int FillRect(nint dc, ref Rect rect, nint brush);
+    [DllImport("user32.dll")] public static extern nint GetForegroundWindow();
     [DllImport("gdi32.dll")] public static extern nint GetStockObject(int index);
     [DllImport("gdi32.dll")] public static extern nint CreateRectRgn(int l, int t, int r, int b);
     [DllImport("gdi32.dll")] public static extern bool DeleteObject(nint handle);

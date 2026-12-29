@@ -3,12 +3,14 @@ import asyncio
 import logging
 import secrets
 from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Literal
 from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
-from . import config, history, providers
+from . import config, history, hotkey, planner, providers, record, report, undo
 from .agent import Agent
 
 log = logging.getLogger("lucky_ai.app")
@@ -28,6 +30,47 @@ class KeyIn(BaseModel):
 
 class ActiveIn(BaseModel):
     provider: str
+
+
+class SettingsIn(BaseModel):
+    """Only the settings that are sent are changed."""
+    folder: str | None = Field(None, max_length=260)
+    task_minutes: int | None = Field(None, ge=0, le=1440)
+    task_cost: float | None = Field(None, ge=0, le=100)
+    day_cost: float | None = Field(None, ge=0, le=1000)
+    mode: Literal["careful", "serious"] | None = None
+    speed: Literal["slow", "normal", "fast"] | None = None
+    border: bool | None = None
+    labels: bool | None = None
+    keys: bool | None = None
+    countdown: int | None = Field(None, ge=0, le=10)
+    key_stop: str | None = Field(None, max_length=40)
+    key_pause: str | None = Field(None, max_length=40)
+    private_apps: list[str] | None = Field(None, max_length=100)
+    brain_provider: str | None = Field(None, max_length=40)
+    brain_model: str | None = Field(None, max_length=200)
+    cat_size: float | None = Field(None, ge=0.7, le=1.6)
+
+
+class TextIn(BaseModel):
+    text: str = Field(min_length=1, max_length=300)
+
+
+class NameIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
+class SavedIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    command: str = Field(min_length=1, max_length=8000)
+    parts: list[dict] | None = None
+
+
+class LessonIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    command: str = Field(min_length=1, max_length=8000)
+    steps: list[str] = Field(min_length=1, max_length=200)
+    parts: list[dict] = Field(default=[], max_length=12)
 
 
 def authorized(headers) -> bool:
@@ -50,7 +93,11 @@ def check_url(url: str) -> None:
         raise HTTPException(422, "Use an https address, or http for a model on this computer.")
 
 
-def create_app(agent_factory=Agent, on_shutdown=lambda: None) -> FastAPI:
+def _number(value) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def create_app(agent_factory=Agent, on_shutdown=lambda: None, on_keys=lambda: None) -> FastAPI:
     clients: set[asyncio.Queue] = set()
     state = {}
 
@@ -59,8 +106,6 @@ def create_app(agent_factory=Agent, on_shutdown=lambda: None) -> FastAPI:
         loop = asyncio.get_running_loop()
 
         def emit(event: dict) -> None:
-            history.record(event)
-
             def deliver():
                 for queue in clients:
                     queue.put_nowait(event)
@@ -68,6 +113,8 @@ def create_app(agent_factory=Agent, on_shutdown=lambda: None) -> FastAPI:
                 loop.call_soon_threadsafe(deliver)
             except RuntimeError:
                 pass  # the server is closing
+        history.interrupted()
+        undo.clean()
         app.state.agent = state["agent"] = agent_factory(emit)
         yield
         await asyncio.to_thread(state["agent"].shutdown)
@@ -85,7 +132,26 @@ def create_app(agent_factory=Agent, on_shutdown=lambda: None) -> FastAPI:
         cfg = config.load()
         for provider_id, p in cfg["providers"].items():
             p["has_key"] = bool(config.get_key(provider_id))
+        cfg["tasks_folder"] = str(config.tasks_folder())
         return cfg
+
+    @app.put("/api/settings", dependencies=guard)
+    def put_settings(body: SettingsIn):
+        new = body.model_dump(exclude_none=True)
+        if new.get("folder", "").strip() and not Path(new["folder"].strip()).is_absolute():
+            raise HTTPException(422, "Use a full folder path, such as D:\\Lucky AI.")
+        for name in ("key_stop", "key_pause"):
+            if name in new and not hotkey.parse(new[name]):
+                raise HTTPException(422, "Use Ctrl, Alt or Shift with one letter or F key, such as ctrl+alt+x.")
+        cfg = config.load()
+        both = {**cfg["settings"], **new}
+        if both["key_stop"] == both["key_pause"]:
+            raise HTTPException(422, "Stop and pause need different keys.")
+        cfg["settings"] = both
+        config.save(cfg)
+        if {"key_stop", "key_pause"} & set(new):
+            on_keys()
+        return both
 
     @app.put("/api/active", dependencies=guard)
     def set_active(body: ActiveIn):
@@ -136,6 +202,125 @@ def create_app(agent_factory=Agent, on_shutdown=lambda: None) -> FastAPI:
         history.clear()
         return []
 
+    @app.get("/api/tasks/{task}", dependencies=guard)
+    def get_task(task: int):
+        item = history.get(task)
+        if not item:
+            raise HTTPException(404, "This task is no longer in the list.")
+        return item
+
+    @app.delete("/api/tasks/{task}", dependencies=guard)
+    def delete_task(task: int):
+        if task in state["agent"].jobs:
+            raise HTTPException(409, "Stop the task first.")
+        history.delete(task)
+        return {"ok": True}
+
+    @app.post("/api/tasks/{task}/resume", dependencies=guard)
+    def resume(task: int):
+        if not state["agent"].resume(task):
+            raise HTTPException(409, "This task cannot be continued.")
+        return {"ok": True}
+
+    @app.post("/api/tasks/{task}/later", dependencies=guard)
+    def later(task: int):
+        """Not now: it stays in the list, but Lucky AI does not offer it again at the next start."""
+        if task not in state["agent"].jobs and history.get(task):
+            history.update(task, outcome="stopped")
+        return {"ok": True}
+
+    @app.post("/api/tasks/{task}/undo", dependencies=guard)
+    def undo_task(task: int):
+        if task in state["agent"].jobs:
+            raise HTTPException(409, "Stop the task first.")
+        done, failed = undo.undo(task)
+        text = f"Undone: {', '.join(done)}." if done else "There was nothing to undo."
+        if failed:
+            text += f" Could not undo: {', '.join(failed)}."
+        return {"ok": not failed, "message": text}
+
+    @app.post("/api/tasks/{task}/save", dependencies=guard)
+    def save_task(task: int, body: NameIn):
+        item = history.get(task)
+        if not item or item["outcome"] != "done" or not item["plan"].get("parts"):
+            raise HTTPException(409, "Only a finished task can be saved.")
+        history.save_task(body.name, item["command"], item["plan"])
+        return {"ok": True}
+
+    @app.get("/api/unfinished", dependencies=guard)
+    def unfinished():
+        return history.unfinished()
+
+    @app.get("/api/lists/{name}", dependencies=guard)
+    def get_list(name: str):
+        if name not in history.LISTS:
+            raise HTTPException(404, "Unknown list")
+        return history.rows(name)
+
+    @app.delete("/api/lists/{name}/{row}", dependencies=guard)
+    def delete_row(name: str, row: int):
+        if name not in history.LISTS:
+            raise HTTPException(404, "Unknown list")
+        history.remove(name, row)
+        return {"ok": True}
+
+    @app.post("/api/facts", dependencies=guard)
+    def add_fact(body: TextIn):
+        history.remember(body.text)
+        return {"ok": True}
+
+    @app.put("/api/facts/{row}", dependencies=guard)
+    def change_fact(row: int, body: TextIn):
+        history.remember(body.text, replaces=row)
+        return {"ok": True}
+
+    @app.put("/api/saved/{row}", dependencies=guard)
+    def change_saved(row: int, body: SavedIn):
+        item = next((s for s in history.rows("saved") if s["id"] == row), None)
+        if not item:
+            raise HTTPException(404, "Unknown saved task")
+        history.remove("saved", row)
+        history.save_task(body.name, body.command, item["plan"] if body.command == item["command"] else
+                          {**item["plan"], "parts": [{"title": p["title"], "done_when": p["done_when"]}
+                                                     for p in body.parts or item["plan"]["parts"]]})
+        return {"ok": True}
+
+    @app.post("/api/record/start", dependencies=guard)
+    def start_recording():
+        try:
+            if not state["agent"].record():
+                raise HTTPException(409, "Wait until the running task is finished, then press Record.")
+        except OSError as error:
+            raise HTTPException(409, str(error)) from error
+        return {"ok": True}
+
+    @app.post("/api/record/stop", dependencies=guard)
+    def stop_recording(keep: bool = True):
+        steps = state["agent"].stop_recording()
+        if not keep or not steps:
+            return {"steps": []}
+        try:
+            return state["agent"].draft(steps)
+        except Exception as error:  # without the AI the user can still save the steps as they are
+            log.warning("The lesson was not cleaned up: %s", type(error).__name__)
+            return record.draft(lambda *_: "", steps)
+
+    @app.post("/api/record/save", dependencies=guard)
+    def save_lesson(body: LessonIn):
+        parts = [{"title": str(p.get("title", ""))[:200], "done_when": str(p.get("done_when", ""))[:300]}
+                 for p in body.parts if str(p.get("title", "")).strip()]
+        steps = [s.strip()[:1200] for s in body.steps if s.strip()]
+        blank = " ".join(dict.fromkeys(f"[{b}]" for b in planner.blanks("\n".join(steps))
+                                       if f"[{b}]" not in body.command))
+        history.save_task(body.name, f"{body.command} {blank}".strip(), {
+            "kind": "large", "screen": True, "shown": steps,
+            "parts": parts or [{"title": body.name, "done_when": "Every step was done and worked"}]})
+        return {"ok": True}
+
+    @app.get("/api/report", dependencies=guard)
+    def get_report(day: str = ""):
+        return report.daily(day)
+
     @app.post("/api/shutdown", dependencies=guard)
     def shutdown():
         state["agent"].stop()
@@ -163,18 +348,30 @@ def create_app(agent_factory=Agent, on_shutdown=lambda: None) -> FastAPI:
                 if kind == "hello":
                     agent.overlay_hwnd = int(message.get("hwnd") or 0)
                 elif kind == "run" and str(message.get("text", "")).strip():
-                    try:
-                        agent.say(str(message["text"]).strip()[:8000])
-                    except RuntimeError as error:
-                        queue.put_nowait({"type": "notice", "text": str(error)})
+                    agent.say(str(message["text"]).strip()[:8000], _number(message.get("task")))
                 elif kind == "stop":
-                    agent.stop()
+                    agent.stop(_number(message.get("task")))
+                elif kind == "pause":
+                    agent.pause(message.get("on") is not False, _number(message.get("task")))
                 elif kind == "approve_all":
                     agent.set_approve_all(message.get("on") is True)
                 elif kind == "agree":
                     agent.agree(str(message.get("id")))
+                elif kind == "answer":
+                    agent.answer(str(message.get("id")), text=str(message.get("text", ""))[:8000])
                 elif kind == "approve":
-                    agent.approve(str(message.get("id")), message.get("ok") is True)
+                    agent.approve(str(message.get("id")), message.get("ok") is True, message.get("always") is True,
+                                  message.get("trust") is True)
+                elif kind == "resume":
+                    if not agent.resume(_number(message.get("task"))):
+                        queue.put_nowait({"type": "notice", "text": "This task cannot be continued."})
+                elif kind == "run_saved":
+                    saved = next((s for s in history.rows("saved") if s["id"] == message.get("id")), None)
+                    answers = message.get("answers") if isinstance(message.get("answers"), dict) else {}
+                    if saved:
+                        agent.run_saved(saved, {str(k): str(v)[:500] for k, v in answers.items()})
+                elif kind == "order" and isinstance(message.get("ids"), list):
+                    agent.reorder([_number(i) for i in message["ids"]])
                 elif kind == "new":
                     agent.new_conversation()
         except (WebSocketDisconnect, ValueError):
@@ -183,6 +380,8 @@ def create_app(agent_factory=Agent, on_shutdown=lambda: None) -> FastAPI:
             sender.cancel()
             clients.discard(queue)
             if not clients:
+                if agent.recorder:
+                    agent.stop_recording()
                 agent.stop()  # never act on the computer with nobody watching
 
     return app
