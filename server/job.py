@@ -636,7 +636,8 @@ class Job:
         self.went = True
         front, open_now = screen.foreground(), windows.everything()
         item = windows.named_in(self.text, open_now)
-        if not item and self.plan.app and self.plan.app.lower() not in front.title.lower():
+        if not item and self.plan.app and not windows.GENERIC.fullmatch(self.plan.app.strip()) \
+                and self.plan.app.lower() not in front.title.lower():
             item = windows.match_name(self.plan.app, open_now)
         if not item or item.title == front.title or not item.tab and item.hwnd == front.hwnd or private.is_private(item.title, item.process) or self.wait_quiet(15):
             return

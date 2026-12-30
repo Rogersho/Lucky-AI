@@ -89,6 +89,8 @@ Every task has a time limit and a cost limit, and each day has one too. Lucky AI
 
 Then write to your bot as you would write to Lucky AI. You see the steps as they happen, and plans, approvals and questions
 come with buttons. `/screen` sends a picture of the screen, `/pause`, `/continue` and `/stop` control the task, `/help` lists the rest.
+`/allowall` stops the questions for this session: plans start and normal steps run without asking. Paying, installing, security
+settings, password files, dangerous commands and unclear receivers still ask. `/ask` turns it off.
 
 - Only the linked person, in a private chat, is answered. Everyone else is ignored.
 - An approval on the phone counts like one on the PC, so keep the phone locked.

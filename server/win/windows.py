@@ -160,7 +160,16 @@ def named_in(text: str, items: list[Open]) -> Open | None:
             fits = len(name) > size or len(name) == size and best and item.tab and not best.tab
             if fits and not GENERIC.fullmatch(name) and re.search(rf"\b{re.escape(name)}\b", text):
                 best, size = item, len(name)
-    return best
+    if best:
+        return best
+    for item in sorted(items, key=lambda i: not i.tab):  # 'WhatsApp' also means the tab 'WhatsApp Business'
+        parts = [p.strip() for p in re.split(r"\s[-–—|]\s", item.title.lower())]
+        parts = [p for p in parts if not GENERIC.fullmatch(p)]
+        name = re.sub(r"^\(\d+\)\s*", "", parts[-1]).split() if parts and item.process != LUCKY_BROWSER else []
+        if 1 < len(name) < 4 and len(name[0]) > 4 and not GENERIC.fullmatch(name[0]) \
+                and re.search(rf"\b{re.escape(name[0])}\b", text):
+            return item
+    return None
 
 
 def bring_to_front(hwnd: int) -> bool:

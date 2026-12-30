@@ -27,6 +27,13 @@ EDIT_EVERY = 3
 OLD = 120                    # a message from longer before the start is not carried out
 BIGGEST_IN, BIGGEST_OUT = 20_000_000, 50_000_000  # Telegram's own limits for bots
 YES_NO = re.compile(r"(yes|yeah|yep|ok|okay|sure|go|allow|approve|no|nope|deny|don't)[\s.!]*", re.I)
+ALLOW_ALL = re.compile(r"(please )?(approve|allow|confirm|accept) (all|everything)( (in|for) this (session|conversation|chat))?[\s.!]*", re.I)
+ALL_ON = """Allow all is on. I start plans and do normal steps without asking, also sending and deleting.
+
+I still ask before I pay, install something, change security settings, open files with passwords, run a dangerous \
+command or send to someone I can't confirm, and when a page or file tries to give me orders.
+
+It ends with /ask, with /new, or when Lucky AI restarts."""
 SECRET = re.compile(r"pass(word|code|phrase)|\bpin\b|verification|one-time|\b2fa\b|\bcode\b", re.I)
 HELP = """Write what you want done, like a normal chat. While a task works, your message changes that task.
 
@@ -34,12 +41,16 @@ HELP = """Write what you want done, like a normal chat. While a task works, your
 /screen  a picture of the PC's screen
 /pause and /continue
 /stop  stop everything
+/allowall  do everything without asking, in this session
+/ask  ask me again before risky steps
 /new  forget the earlier conversation
 
 You can also send me a file or picture with a few words about what to do with it.
 Never send passwords or codes here."""
 COMMANDS = [("status", "What is running"), ("screen", "Picture of the PC's screen"), ("pause", "Pause"),
-            ("continue", "Continue"), ("stop", "Stop everything"), ("new", "Forget the earlier conversation"), ("help", "Help")]
+            ("continue", "Continue"), ("stop", "Stop everything"),
+            ("allowall", "Don't ask me in this session"), ("ask", "Ask me again before risky steps"),
+            ("new", "Forget the earlier conversation"), ("help", "Help")]
 
 
 class Refused(Exception):
@@ -152,7 +163,6 @@ class Bot:
                 me = self._call(client, token, "getMe")
                 if self._call(client, token, "getWebhookInfo").get("url"):
                     return "Another program already uses this bot. Make a new bot for Lucky AI."
-                self._call(client, token, "setMyCommands", commands=[{"command": c, "description": d} for c, d in COMMANDS])
         except Refused as error:
             return "Telegram does not accept this token. Copy it again from BotFather." if error.code in (401, 404) else str(error)
         except httpx.HTTPError:
@@ -193,10 +203,13 @@ class Bot:
 
     # What comes in
     def _listen(self, token: str, closing: threading.Event, _) -> None:
-        began, wait, missed = time.time(), 1, 0
+        began, wait, missed, menu = time.time(), 1, 0, False
         with self._client() as client:
             while not closing.is_set():
                 try:
+                    if not menu:  # at every start, because a new version can have new commands
+                        self._call(client, token, "setMyCommands", commands=[{"command": c, "description": d} for c, d in COMMANDS])
+                        menu = True
                     news = self._call(client, token, "getUpdates", offset=saved().get("offset", 0), timeout=25,
                                       allowed_updates=["message", "callback_query"])
                     if self.problem:
@@ -286,6 +299,8 @@ class Bot:
             return self.say("I can read text, files and pictures here, but no voice messages.")
         elif self.file:
             text, self.file = f"{text}\n\nThe file I sent: {self.file}", ""
+        if ALLOW_ALL.fullmatch(text):
+            return self._allow_all()
         waiting = [j for j in self.agent.ordered() if j.pending and j.pending["type"] == "approval"]
         if waiting and YES_NO.fullmatch(text):
             self._ask(waiting[0].pending)  # a word can be about anything, a button cannot
@@ -312,6 +327,16 @@ class Bot:
         path.write_bytes(answer.content)
         return str(path)
 
+    def _allow_all(self) -> None:
+        self.agent.set_approve_all(True)
+        self.say(ALL_ON)
+        for job in self.agent.ordered():  # what already waits, except the serious steps
+            asked = job.pending or {}
+            if asked.get("type") == "plan":
+                self.agent.agree(asked["id"])
+            elif asked.get("type") == "approval" and asked.get("can_approve_all"):
+                self.agent.approve(asked["id"], True)
+
     def _command(self, word: str) -> None:
         agent = self.agent
         if word == "/stop":
@@ -321,6 +346,11 @@ class Bot:
         elif word in ("/pause", "/continue"):
             agent.pause(word == "/pause")
             self.say(("Paused." if word == "/pause" else "Continuing.") if agent.jobs else "Nothing is running.")
+        elif word == "/allowall":
+            self._allow_all()
+        elif word == "/ask":
+            agent.set_approve_all(False)
+            self.say("I ask you again before risky steps.")
         elif word == "/screen":
             self.screen()
         elif word == "/new":
@@ -332,6 +362,8 @@ class Bot:
             views = [j.view() for j in agent.ordered()]
             self.say("\n\n".join(self._progress(v) for v in views) if views else
                      f"Nothing is running. Today: ${history.today()['cost']:.2f}")
+            if agent.approve_all:
+                self.say("Allow all is on. /ask turns it off.")
             for job in agent.ordered():
                 if job.pending:
                     self._ask(job.pending)
@@ -363,6 +395,9 @@ class Bot:
         asked = job.pending if job else None
         if not asked:
             return "This question is closed."
+        if choice == "all" and (kind == "plan" == asked["type"] or kind == "ok" and asked.get("can_approve_all")):
+            self._allow_all()
+            return "Allow all is on"
         if kind == "ok" and asked["type"] == "approval" and choice in ("yes", "always", "no"):
             self.agent.approve(number, choice != "no", always=choice == "always")
             return "Not allowed" if choice == "no" else "Allowed"
@@ -430,12 +465,14 @@ class Bot:
         if e["type"] == "plan":
             parts = "\n".join(f"{i}. {p['title']}" for i, p in enumerate(e.get("parts", []), 1))
             text = f"{e.get('title') or 'The plan'}\n{e['text']}\n\n{parts}\n\nOr write what to change."
-            keys = buttons([("Start", f"plan:{number}:yes"), ("Cancel", f"plan:{number}:no")])
+            keys = buttons([("Start", f"plan:{number}:yes"), ("Cancel", f"plan:{number}:no")],
+                           [("Start, and allow all in this session", f"plan:{number}:all")])
         elif e["type"] == "approval":
             text = f"{'⚠️ Serious step. ' if e.get('serious') else ''}May I do this?\n\n{e['reason']}"
             text += (f"\nIn: {e['app']}" if e.get("app") else "") + (f"\n\n\"{e['text']}\"" if e.get("text") else "")
             keys = buttons([("Allow", f"ok:{number}:yes"), ("Don't allow", f"ok:{number}:no")],
-                           [("Always allow this", f"ok:{number}:always")] if e.get("can_always") else [], [look])
+                           [("Always allow this", f"ok:{number}:always")] if e.get("can_always") else [],
+                           [("Allow all in this session", f"ok:{number}:all")] if e.get("can_approve_all") else [], [look])
         else:
             text = f"❓ {e['text']}"
             if SECRET.search(e["text"]):

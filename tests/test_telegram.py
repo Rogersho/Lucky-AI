@@ -306,3 +306,41 @@ def test_long_answers_are_cut_between_words():
     text = "word " * 2000
     found = telegram.pieces(text)
     assert all(len(p) <= 3900 for p in found) and " ".join(found).split() == text.split()
+
+
+def test_allow_all_from_a_button_covers_the_rest_of_the_session(phone):
+    FakeDesktop.target = Element("Delete", "ButtonControl")
+    r, _, web = phone([plan("One"), OK, plan("Two", "Three", kind="large"), OK, OK, OK], CLICK, Turn("First."), CLICK, Turn("a"), Turn("b"))
+    web.write("first")
+    web.press(data_of(web.wait("May I do this?"), "Allow all in this session"))
+    web.wait("Allow all is on")
+    web.wait("First.")
+    web.sent.clear()
+    web.write("second")  # neither its plan nor its step asks
+    web.wait("2 of 2 done")
+    assert FakeDesktop.done == ["click", "click"] and not any("May I" in str(b.get("text")) for _, b in web.sent)
+    web.write("/ask")
+    web.wait("I ask you again")
+    assert not r.agent.approve_all
+
+
+def test_allow_all_starts_a_waiting_plan_but_never_a_serious_step(phone):
+    FakeDesktop.target = Element("Pay now", "ButtonControl")
+    r, _, web = phone([plan("One", "Two", kind="large")], CLICK)
+    web.write("pay it")
+    web.wait("1. One\n2. Two")
+    web.write("Confirm all in this session")
+    asked = web.wait("Serious step")
+    labels = [b["text"] for row in asked["reply_markup"]["inline_keyboard"] for b in row]
+    assert "Allow all in this session" not in labels and not FakeDesktop.done
+    web.write("/allowall")
+    web.press(f"ok:{r.job.pending['id']}:all")  # a made-up button does not help either
+    time.sleep(0.3)
+    assert r.job.pending and not FakeDesktop.done
+
+
+def test_a_stranger_cannot_allow_all(phone):
+    r, _, web = phone()
+    web.write("/allowall", sender=STRANGER)
+    time.sleep(0.2)
+    assert not r.agent.approve_all

@@ -143,6 +143,9 @@ def test_the_window_the_user_names_is_found():
     assert windows.named_in("Check the unread messages in gmail", items) is gmail
     assert windows.named_in("answer on WhatsApp", items) is chat
     assert windows.named_in("open the budget", items) is budget
+    business = one("(4) WhatsApp Business", True)
+    assert windows.named_in("send a polite message to Ann on whatsapp", [gmail, business, budget]) is business
+    assert windows.GENERIC.fullmatch("Google Chrome") and windows.GENERIC.fullmatch("Microsoft Edge")
     assert windows.named_in("open my inbox in microsoft edge", items) is None and windows.named_in("excellent work", items) is None
 
 
