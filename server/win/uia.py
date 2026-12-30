@@ -134,11 +134,31 @@ def has_password(hwnd: int, budget=1.5) -> bool:
     return False
 
 
-def visible_text(hwnd: int, limit=3000, budget=2.5) -> str:
+def page(hwnd: int):
+    """The web page inside a browser window, without its tabs and toolbar, or None."""
+    best, size = None, 0
+    try:
+        for which in ({"AutomationId": "RootWebArea"}, {}):  # Chrome and Edge name the real page, Firefox does not
+            for number in range(1, 5):  # browsers also have small or empty pages of their own
+                found = auto.ControlFromHandle(hwnd).DocumentControl(searchDepth=16, foundIndex=number, **which)
+                if not found.Exists(0, 0):
+                    break
+                r = found.BoundingRectangle
+                area = max(r.right - r.left, 0) * max(r.bottom - r.top, 0)
+                if area > size:
+                    best, size = found, area
+            if best:
+                break
+    except Exception:
+        pass
+    return best
+
+
+def visible_text(hwnd: int, limit=3000, budget=2.5, root=None) -> str:
     """Names and texts in a window, so a result can be checked without a picture."""
     found, size, deadline = [], 0, time.monotonic() + budget
     try:
-        for control, _ in auto.WalkControl(auto.ControlFromHandle(hwnd), maxDepth=40):
+        for control, _ in auto.WalkControl(root or auto.ControlFromHandle(hwnd), maxDepth=40):
             if size > limit or time.monotonic() > deadline:
                 break
             if control.ControlTypeName == "EditControl" and control.IsPassword:

@@ -125,6 +125,21 @@ def capture() -> Shot:
     return Shot(out.getvalue(), area["left"], area["top"], area["width"], area["height"])
 
 
+def sketch() -> bytes:
+    """A tiny grey picture of the screen, only to notice whether something still moves. It never leaves this program."""
+    with mss.MSS() as grabber:
+        try:
+            raw = grabber.grab(grabber.monitors[0])
+        except Exception as error:
+            raise OSError("Could not look at the screen.") from error
+    return Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX").convert("L").resize((160, 90), Image.BOX).tobytes()
+
+
+def same(one: bytes, two: bytes) -> bool:
+    """A blinking cursor or a clock does not count as a change."""
+    return len(one) == len(two) and sum(abs(a - b) > 6 for a, b in zip(one, two)) < len(one) * 0.004
+
+
 def _hide_private(image: Image.Image, left: int, top: int) -> None:
     """Paint private windows black where they are really visible, back to front."""
     from .. import private

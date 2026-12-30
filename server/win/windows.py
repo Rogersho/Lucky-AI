@@ -22,6 +22,8 @@ OWN = {"python.exe", "pythonw.exe", "luckyai.exe", LUCKY_BROWSER}
 own_browser = 0  # the process of that browser, so it is never taken for the user's own Chrome
 # "the WhatsApp tab in Chrome" means the tab called WhatsApp
 FILLER = re.compile(r"\b(the|my|a|an|open|browser|tab|window|page|in|on|of|google chrome|chrome|microsoft edge|edge|firefox)\b|[-–—()\"']", re.I)
+# Parts of titles that say nothing about which window is meant
+GENERIC = re.compile(r"(google |microsoft\W*)?(chrome|edge)|(mozilla )?firefox|inbox|personal|home|new tab|settings|untitled", re.I)
 OWN_TITLES = ("Program Manager", "Lucky AI", "Lucky AI settings")
 
 
@@ -145,6 +147,20 @@ def match_name(name: str, items: list[Open]) -> Open | None:
     if core and core != wanted and (found := match_name(core, items)):
         return found
     return match_app(name, items)
+
+
+def named_in(text: str, items: list[Open]) -> Open | None:
+    """The open window or tab the user mentioned: 'check Gmail' fits 'Inbox (3) - me - Gmail'."""
+    text, best, size = text.lower(), None, 3
+    for item in items:
+        if item.process == LUCKY_BROWSER:
+            continue
+        for name in re.split(r"\s[-–—|]\s", item.title.lower()):
+            name = re.sub(r"^\(\d+\)\s*", "", name).strip()
+            fits = len(name) > size or len(name) == size and best and item.tab and not best.tab
+            if fits and not GENERIC.fullmatch(name) and re.search(rf"\b{re.escape(name)}\b", text):
+                best, size = item, len(name)
+    return best
 
 
 def bring_to_front(hwnd: int) -> bool:

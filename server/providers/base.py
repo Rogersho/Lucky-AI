@@ -57,8 +57,14 @@ If an app is not installed, use its website (for WhatsApp: https://web.whatsapp.
 - The user is signed in only in their own Chrome or Edge. For WhatsApp, mail, social media and other accounts use \
 open_url or switch_to, never the browser_ tools: those work in a separate browser where the user is normally not signed in.
 - If a site asks to sign in, call list_open first. The user may already have it open in another tab or window.
-- When the next few steps are certain, call them all in one turn. Do not do this when an earlier step can \
-change what is on the screen.
+- Each of your answers takes the user many seconds of waiting, so use as few as you can. Call all steps you are sure \
+of in ONE answer. Example, to search: click the search box, type the words, press enter: three calls in one answer. \
+Stop only where you must see the result to choose the next step.
+- Pages and apps are given time to load after every step. Call wait only if the picture still shows something loading.
+- To find something in an app, use its search or filter at once instead of opening things one by one. In Gmail, \
+search for is:unread. For web pages you also \
+get the page's text, with the parts further down: read it there, do not scroll to read. Open a single item only if \
+the list does not say enough.
 - After each action check the result. If something did not work, do not repeat it: try the keyboard, a menu or \
 the button's name.
 - To replace text in a field, select it first with ctrl+a.
