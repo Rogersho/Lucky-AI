@@ -57,11 +57,12 @@ class Agent:
         return "Added in this order"
 
     def snapshot(self) -> dict:
-        jobs = self.ordered()
+        quiet = self.telegram.quiet if self.telegram else {}
+        jobs = [j for j in self.ordered() if j.id not in quiet]  # a chat on the phone is not shown on the PC
         for job in jobs:
             job.why = self.reason(job, self.manual)
         pending = next((j.pending for j in jobs if j.pending), None)
-        return {"type": "state", "running": self.running, "pending": pending, "approve_all": self.approve_all,
+        return {"type": "state", "running": bool(jobs), "pending": pending, "approve_all": self.approve_all,
                 "tasks": [j.view() for j in jobs], "today": history.today()}
 
     def changed(self, job: Job) -> None:

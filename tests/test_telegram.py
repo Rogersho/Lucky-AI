@@ -87,7 +87,8 @@ def phone(rig, monkeypatch):  # noqa: F811
 
         def emit(e):
             bot.event(e)
-            inner(e)
+            for one in bot.for_pc(e):
+                inner(one)
         r.agent.emit = emit
         bots.append(bot)
         assert bot.use(TOKEN) == ""
@@ -198,6 +199,38 @@ def test_the_plan_waits_for_start(phone):
     web.wait("2 of 2 done")
     last = [b["text"] for m, b in web.sent if m == "editMessageText"][-1]
     assert "✅ One" in last and "✅ Two" in last
+
+
+def test_a_chat_on_the_phone_stays_on_the_phone(phone):
+    r, bot, web = phone(['{"kind": "chat", "reply": "Hello Ann!"}'])
+    r.events.clear()
+    web.write("hi")
+    web.wait("Hello Ann!")
+    time.sleep(0.2)
+    assert {e["type"] for e in r.events} <= {"today"} and not bot.quiet
+
+
+def test_a_phone_task_shows_on_the_pc_when_it_starts_to_work(phone):
+    r, bot, web = phone([plan("One", "Two", kind="large")], Turn("a"), Turn("b"))
+    r.events.clear()
+    web.write("a big job")
+    asked = web.wait("1. One\n2. Two")
+    time.sleep(0.2)
+    state = r.agent.snapshot()
+    assert not r.events and not state["tasks"] and not state["pending"] and not state["running"]
+    web.press(data_of(asked, "Start"))
+    web.wait("2 of 2 done")
+    kinds = [e["type"] for e in r.events]
+    assert kinds[:2] == ["started", "task"] and kinds.count("started") == 1 and kinds[-1] == "finished"
+    assert r.events[0]["text"] == "a big job" and r.events[1]["view"]["state"] == "working"
+
+
+def test_a_plan_of_an_unlinked_phone_moves_to_the_pc(phone):
+    r, bot, web = phone([plan("One", "Two", kind="large")])
+    web.write("a big job")
+    web.wait("1. One\n2. Two")
+    bot.forget()
+    assert r.events[-1]["type"] == "state" and r.events[-1]["pending"]["type"] == "plan"
 
 
 def test_a_task_from_the_pc_asks_on_the_phone_only_later(phone, monkeypatch):

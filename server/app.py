@@ -122,11 +122,15 @@ def create_app(agent_factory=Agent, on_shutdown=lambda: None, on_keys=lambda: No
         loop = asyncio.get_running_loop()
 
         def emit(event: dict) -> None:
-            if state.get("telegram"):
-                state["telegram"].event(event)
+            events = [event]
+            if bot := state.get("telegram"):
+                bot.event(event)
+                events = bot.for_pc(event)
+
             def deliver():
                 for queue in clients:
-                    queue.put_nowait(event)
+                    for one in events:
+                        queue.put_nowait(one)
             try:
                 loop.call_soon_threadsafe(deliver)
             except RuntimeError:

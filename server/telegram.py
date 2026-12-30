@@ -96,6 +96,7 @@ class Bot:
         self.away: set[int] = set()          # planned tasks: only their report is sent
         self.asked: dict[int, dict] = {}     # open questions on the phone: {task: message}
         self.later: dict[int, tuple] = {}    # questions of tasks from the PC: {task: (when, event)}
+        self.quiet: dict[int, dict] = {}     # from the phone and not working on the PC yet: {task: its "started" event}
         self.file = ""                       # a file that came without words
         self.threads: list[threading.Thread] = []
 
@@ -116,6 +117,9 @@ class Bot:
     def stop(self) -> None:
         self.closing.set()
         self.threads = []
+        if self.quiet:  # nobody could answer these on the phone any more, so the PC shows them
+            self.quiet = {}
+            self.agent.emit(self.agent.snapshot())
 
     @property
     def on(self) -> bool:
@@ -386,6 +390,7 @@ class Bot:
             job = self.agent.jobs.get(task)
             if here == "telegram-in" or here in {f"job-{n}" for n in self.mine}:
                 self.mine[task] = {}
+                self.quiet[task] = dict(e)
             elif job and job.away:
                 self.away.add(task)
         elif kind == "task" and task in self.mine:
@@ -404,6 +409,21 @@ class Bot:
             self.later.pop(task, None)
             if task in self.mine or task in self.away:
                 self.out.put(("finished", task, e))
+
+    def for_pc(self, e: dict) -> list[dict]:
+        """What the PC's window hears of an event. A chat from the phone stays on the phone, and a task from there
+        appears on the PC when it starts to work."""
+        kind, task = e["type"], e.get("task", 0)
+        if kind == "blanks" and threading.current_thread().name == "telegram-in":
+            return []
+        if task not in self.quiet:
+            return [e]
+        if kind == "task" and e["view"]["state"] == "working":
+            return [self.quiet.pop(task), e]
+        if kind == "finished":
+            self.quiet.pop(task)
+            return [{"type": "today", "today": e["today"]}]  # only what it cost
+        return []
 
     def _ask(self, e: dict) -> None:
         number, look = e["id"], ("See the screen", "screen:")
