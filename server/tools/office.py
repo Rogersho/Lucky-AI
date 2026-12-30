@@ -188,7 +188,7 @@ def word_write(job, a):
             table.Rows.Item(1).Range.Font.Bold = True
             document.Content.InsertParagraphAfter()
         elif kind in styles:
-            for line in str(block.get("text", "")).split("\n"):
+            for line in str(block.get("text", "")).replace("\r\n", "\n").replace("\r", "\n").split("\n"):
                 add(line, kind)
     document.Save()
     return {"saved": str(path), "words": document.ComputeStatistics(0), "pages": document.ComputeStatistics(2)}

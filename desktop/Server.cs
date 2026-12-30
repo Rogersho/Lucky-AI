@@ -45,20 +45,22 @@ internal sealed class Server
         bool started = false;
         while (!closing)
         {
+            using var ws = new ClientWebSocket();
             try
             {
                 string token = (await File.ReadAllTextAsync(Path.Combine(Environment.GetEnvironmentVariable("LUCKY_AI_DATA") ?? Path.Combine(Root, "data"), "token"))).Trim();
                 http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-                socket = new ClientWebSocket();
-                socket.Options.SetRequestHeader("Authorization", $"Bearer {token}");
+                ws.Options.SetRequestHeader("Authorization", $"Bearer {token}");
                 using var wait = new CancellationTokenSource(4000);
-                await socket.ConnectAsync(new Uri($"ws://{address}/ws"), wait.Token);
+                await ws.ConnectAsync(new Uri($"ws://{address}/ws"), wait.Token);
+                socket = ws;
                 Connected = true;
                 await Send(new() { ["type"] = "hello", ["hwnd"] = window() });
                 await Listen();
             }
             catch (Exception e) when (e is WebSocketException or IOException or OperationCanceledException or InvalidOperationException) { }
-            if (Connected) { Connected = false; Tasks.Clear(); Changed?.Invoke(); }
+            finally { socket = null; }
+            if (Connected) { Connected = false; started = false; Tasks.Clear(); Changed?.Invoke(); }
             if (closing) return;
             if (!started && !address.EndsWith("test")) { started = true; StartPython(); }
             await Task.Delay(700);
@@ -89,6 +91,16 @@ internal sealed class Server
         }
     }
 
+    private static JsonObject Stamp(JsonObject task)
+    {
+        task["at"] = (double)Environment.TickCount64;
+        return task;
+    }
+
+    /// <summary>Working time up to this moment. The server only sends it when something changes.</summary>
+    public static double Elapsed(JsonObject task) =>
+        task.Num("seconds") + (task.Str("state") is "working" or "thinking" && task.Num("at") > 0 ? (Environment.TickCount64 - task.Num("at")) / 1000 : 0);
+
     private void Handle(JsonObject message)
     {
         string type = message.Str("type");
@@ -97,11 +109,11 @@ internal sealed class Server
         {
             case "state":
                 Tasks.Clear();
-                foreach (var item in message.List("tasks")) Tasks[item.Int("id")] = item;
+                foreach (var item in message.List("tasks")) Tasks[item.Int("id")] = Stamp(item);
                 ApproveAll = message.Bool("approve_all");
                 break;
             case "task":
-                if (message["view"] is JsonObject view) Tasks[task] = view;
+                if (message["view"] is JsonObject view) Tasks[task] = Stamp(view);
                 break;
             case "finished":
                 Tasks.Remove(task);

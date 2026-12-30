@@ -4,6 +4,8 @@ import time
 from ctypes import wintypes
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
+user32.VkKeyScanW.argtypes = (ctypes.c_wchar,)
+user32.VkKeyScanW.restype = ctypes.c_short
 ULONG_PTR = ctypes.c_size_t
 
 
@@ -113,12 +115,14 @@ def type_char(char: str) -> None:
         _send(_key_input(scan=unit, flags=UNICODE), _key_input(scan=unit, flags=UNICODE | KEYUP))
 
 
-def move(x: int, y: int, glide: float = 0.45) -> None:
+def move(x: int, y: int, glide: float = 0.45, check=None) -> None:
     """Glide to the point so the user can follow what is happening."""
     pos = wintypes.POINT()
     user32.GetCursorPos(ctypes.byref(pos))
-    steps = 30 if glide else 1
+    steps = max(1, round(glide / 0.012))
     for i in range(1, steps + 1):
+        if check:
+            check()
         t = i / steps
         t = t * t * (3 - 2 * t)
         user32.SetCursorPos(round(pos.x + (x - pos.x) * t), round(pos.y + (y - pos.y) * t))

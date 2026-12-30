@@ -13,11 +13,15 @@ public sealed partial class DashboardWindow : Window
 {
     private static readonly (string Name, string Glyph)[] Pages =
     [
-        ("Tasks", "\uE8FD"), ("Saved tasks", "\uE734"), ("Memory", "\uE77B"), ("Permissions", "\uEA18"), ("Reports", "\uE9D9"), ("Settings", "\uE713"),
+        ("Tasks", "\uE8FD"), ("Saved tasks", "\uE734"), ("Schedules", "\uE823"), ("Memory", "\uE77B"), ("Permissions", "\uEA18"), ("Reports", "\uE9D9"), ("Settings", "\uE713"),
     ];
 
     private readonly Server server;
     private readonly Action settingsChanged;
+    private Action? tick;  // moves the time of the running task on
+    private int typedFor, opened;
+    private string typed = "";
+    private bool typing;  // a new drawing must not take the text box away from the user
     private readonly Grid root = new();
     private readonly StackPanel menu = Ui.Column(4), list = Ui.Column(0), detail = Ui.Column(12);
     private readonly TextBlock heading = Ui.Text("Tasks", 18, true, 1, 1), cost = Ui.Text("", 11, opacity: 0.7);
@@ -59,6 +63,11 @@ public sealed partial class DashboardWindow : Window
         root.ActualThemeChanged += (_, _) => Paint();
         root.Loaded += (_, _) => Paint();
         server.Changed += Update;
+        var second = DispatcherQueue.CreateTimer();
+        second.Interval = TimeSpan.FromSeconds(1);
+        second.Tick += (_, _) => { if (page == "Tasks") tick?.Invoke(); };
+        second.Start();
+        Closed += (_, _) => second.Stop();
         server.Event += OnEvent;
         Closed += (_, _) => { server.Changed -= Update; server.Event -= OnEvent; };
     }
@@ -199,8 +208,9 @@ public sealed partial class DashboardWindow : Window
             detailColumn.Width = split ? new(1, GridUnitType.Star) : new(0);
             var rows = page switch
             {
-                "Tasks" => await TasksPage(), "Saved tasks" => await SavedPage(), "Memory" => await MemoryPage(),
-                "Permissions" => await PermissionsPage(), "Reports" => await ReportsPage(), "Settings" => await SettingsPage(), _ => [],
+                "Tasks" => await TasksPage(), "Saved tasks" => await SavedPage(), "Schedules" => await SchedulesPage(),
+                "Memory" => await MemoryPage(), "Permissions" => await PermissionsPage(), "Reports" => await ReportsPage(),
+                "Settings" => await SettingsPage(), _ => [],
             };
             list.Children.Clear();
             list.Spacing = split ? 0 : 8;
@@ -217,6 +227,8 @@ public sealed partial class DashboardWindow : Window
         if (error != "") return [Ui.Text(error)];
         var old = data.List("").Where(t => t.Str("outcome") != "chat" && !server.Tasks.ContainsKey(t.Int("id"))).ToList();
         var now = server.Tasks.Values.ToList();
+        int newest = now.Count > 0 ? now.Max(t => t.Int("id")) : 0;
+        if (newest > opened) opened = selected = newest;  // a task that just started is shown at once
         var rows = new List<UIElement>();
         void Group(string title, string state, List<JsonObject> items)
         {
@@ -265,14 +277,17 @@ public sealed partial class DashboardWindow : Window
         bool live = server.Tasks.ContainsKey(id);
         string state = task.Str("state");
         detail.Children.Add(Ui.Text(TitleOf(task), 16, true));
-        detail.Children.Add(Ui.Text(string.Join(" · ", new[]
+        string Facts() => string.Join(" · ", new[]
         {
-            live ? Ui.StateWord(state) : task.Str("time").Replace('T', ' '), live ? task.Str("app") : plan.Str("app"), Ui.Time(task.Num("seconds")),
-            Ui.Money(task.Num("cost"), task.Num("unpriced") > 0 || task.Bool("unpriced")),
-        }.Where(t => t != "")), 11, opacity: 0.7));
+            live ? Ui.StateWord(state) : task.Str("time").Replace('T', ' '), live ? task.Str("app") : plan.Str("app"),
+            Ui.Time(live ? Math.Floor(Server.Elapsed(task)) : task.Num("seconds")), Ui.Money(task.Num("cost"), task.Num("unpriced") > 0 || task.Bool("unpriced")),
+        }.Where(t => t != ""));
+        var facts = Ui.Text(Facts(), 11, opacity: 0.7);
+        detail.Children.Add(facts);
+        tick = live ? () => facts.Text = Facts() : null;
         string words = task.Str("command") + task.Str("text");
         if (words != TitleOf(task)) detail.Children.Add(Ui.Text(words, 12, opacity: 0.85));
-        if (live && task.Str("note") != "") detail.Children.Add(Ui.Text("Now: " + task.Str("note"), 12, opacity: 0.85));
+        if (live && (task.Str("now") + task.Str("note")) != "") detail.Children.Add(Ui.Text("Now: " + (task.Str("now") is { Length: > 0 } doing ? doing : task.Str("note")), 13, true));
         if (live && state == "queued") detail.Children.Add(Ui.Text("Why this place: " + task.Str("why"), 11, opacity: 0.7));
         for (int i = 0; i < parts.Count; i++)
         {
@@ -309,7 +324,12 @@ public sealed partial class DashboardWindow : Window
         for (int i = 0; i < buttons.Count; i += 3) detail.Children.Add(Ui.Row(8, [.. buttons.Skip(i).Take(3)]));
         if (live)
         {
-            var change = new TextBox { PlaceholderText = "Change something…", FontFamily = Ui.Sora, FontSize = 13 };
+            var change = new TextBox { PlaceholderText = "Change something…", FontFamily = Ui.Sora, FontSize = 13, Text = typedFor == id ? typed : "" };
+            change.SelectionStart = change.Text.Length;
+            change.TextChanged += (_, _) => (typedFor, typed) = (id, change.Text);
+            if (typing && typedFor == id) change.Loaded += (_, _) => change.Focus(FocusState.Programmatic);
+            change.GotFocus += (_, _) => (typedFor, typing) = (id, true);
+            change.LostFocus += (_, _) => { if (change.IsLoaded) typing = false; };
             change.KeyDown += (_, k) =>
             {
                 if (k.Key != Windows.System.VirtualKey.Enter || change.Text.Trim() == "") return;
@@ -319,7 +339,16 @@ public sealed partial class DashboardWindow : Window
             detail.Children.Add(change);
         }
         var steps = task.Texts("steps");
-        if (steps.Count > 0)
+        if (live)
+        {
+            foreach (var step in steps.TakeLast(10).Reverse())  // newest on top
+            {
+                string mark = step.StartsWith("[ok]") || step.StartsWith("[ticked]") ? "finished" : step.StartsWith("[failed]") || step.StartsWith("[not ticked]") ? "problem" : step.StartsWith("[not finished]") ? "working" : "queued";
+                int end = step.IndexOf(": ");
+                detail.Children.Add(Ui.Line(1, 10, Ui.Mark(mark), Ui.Text(end > 0 && step.StartsWith('[') ? step[(end + 2)..] : step, 12, lines: 2)));
+            }
+        }
+        else if (steps.Count > 0)
             detail.Children.Add(new Expander { Header = Ui.Text(steps.Count == 1 ? "1 step" : $"All {steps.Count} steps", 12), Content = Ui.Text(string.Join("\n", steps.TakeLast(150)), 11, opacity: 0.8), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left });
     }
 
@@ -389,6 +418,26 @@ public sealed partial class DashboardWindow : Window
                 }), Trash($"lists/saved/{id}")));
         }
         if (error != "" || rows.Count == 2) rows.Add(Ui.Text(error != "" ? error : "No saved tasks yet. After a task is done, choose \"Save as task\".", opacity: 0.7));
+        return rows;
+    }
+
+    private async Task<List<UIElement>> SchedulesPage()
+    {
+        var (data, error) = await server.Get("schedules");
+        var rows = new List<UIElement> { Ui.Text("Tasks that run automatically, even while you are away. Ask Lucky AI things like \"Every day at 09:00 organize my Downloads\" to add one.", 12, opacity: 0.7) };
+        foreach (var s in data.List(""))
+        {
+            int id = s.Int("id");
+            bool enabled = s.Bool("enabled");
+            string when = s.Str("kind") switch { "daily" => $"Daily at {s.Str("spec")}", "interval" => $"Every {s.Str("spec")} min", _ => s.Str("spec").Replace('T', ' ') };
+            string next = s.Str("next_run") is { Length: > 0 } n ? $" · Next: {n.Replace('T', ' ')}" : "";
+            string last = s.Str("last_outcome") is { Length: > 0 } o ? $" · Last: {o}" : "";
+            rows.Add(Item("\uE823", s.Str("name") + (enabled ? "" : " (Paused)"), $"{s.Str("command")}\n{when}{next}{last}",
+                Ui.Button("Run now", async () => { await server.Call(HttpMethod.Post, $"schedules/{id}/run"); Go("Tasks"); }, true),
+                Ui.Button(enabled ? "Pause" : "Resume", async () => { await server.Call(HttpMethod.Put, $"schedules/{id}", new JsonObject { ["enabled"] = !enabled }); Draw(); }),
+                Trash($"schedules/{id}")));
+        }
+        if (error != "" || rows.Count == 1) rows.Add(Ui.Text(error != "" ? error : "No scheduled tasks yet.", opacity: 0.7));
         return rows;
     }
 

@@ -34,7 +34,8 @@ def talk(ws):
         pass
 
 
-def task(state): return {"id": 1, "state": state, "title": "Test", "note": "Filling in the table", "app": "Excel", "screen": True, "parts": [], "pending": None}
+def task(state): return {"id": 1, "state": state, "title": "Test", "note": "Filling in the table", "app": "Excel", "screen": True, "parts": [], "pending": None,
+                            "now": "Type the price of the first laptop", "seconds": 41, "steps": ["[ok] click: Click the first cell", "[not finished] type: Type the price of the first laptop"]}
 def send(**e): sockets[-1].send(json.dumps(e))
 
 
@@ -77,7 +78,8 @@ try:
     send(type="cue", task=1, cue="keys", keys=["Ctrl", "S"])
     time.sleep(0.15)
     photo("overlay-keys")
-    time.sleep(3)
+    time.sleep(2.5)
+    photo("overlay-mouse")  # the ring and the step next to the mouse
     start, begin = cpu(app.pid), time.monotonic()
     time.sleep(8)
     used = (cpu(app.pid) - start) / (time.monotonic() - begin) * 100 / os.cpu_count()

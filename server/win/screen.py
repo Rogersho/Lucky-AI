@@ -9,10 +9,27 @@ import mss
 from PIL import Image, ImageDraw
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
+gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 user32.GetForegroundWindow.restype = wintypes.HWND
 user32.MonitorFromWindow.restype = wintypes.HANDLE
 user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+user32.GetDC.argtypes = [wintypes.HWND]
+user32.GetDC.restype = ctypes.c_void_p
+user32.ReleaseDC.argtypes = [wintypes.HWND, ctypes.c_void_p]
+user32.ReleaseDC.restype = ctypes.c_int
+user32.PrintWindow.argtypes = [wintypes.HWND, ctypes.c_void_p, wintypes.UINT]
+user32.PrintWindow.restype = wintypes.BOOL
+gdi32.CreateCompatibleDC.argtypes = [ctypes.c_void_p]
+gdi32.CreateCompatibleDC.restype = ctypes.c_void_p
+gdi32.CreateCompatibleBitmap.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+gdi32.CreateCompatibleBitmap.restype = ctypes.c_void_p
+gdi32.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+gdi32.SelectObject.restype = ctypes.c_void_p
+gdi32.DeleteObject.argtypes = [ctypes.c_void_p]
+gdi32.DeleteObject.restype = wintypes.BOOL
+gdi32.DeleteDC.argtypes = [ctypes.c_void_p]
+gdi32.DeleteDC.restype = wintypes.BOOL
 kernel32.OpenProcess.restype = wintypes.HANDLE
 kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 kernel32.QueryFullProcessImageNameW.argtypes = [
@@ -95,7 +112,10 @@ def capture() -> Shot:
     r = info.rcMonitor
     area = {"left": r.left, "top": r.top, "width": r.right - r.left, "height": r.bottom - r.top}
     with mss.MSS() as grabber:
-        raw = grabber.grab(area)
+        try:
+            raw = grabber.grab(area)
+        except Exception as error:
+            raise OSError("Could not capture the screen. Windows may be locked or showing a permission prompt.") from error
     image = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
     _hide_private(image, area["left"], area["top"])
     if image.width > MAX_WIDTH:
@@ -126,18 +146,24 @@ def _hide_private(image: Image.Image, left: int, top: int) -> None:
 
 def window_png(hwnd: int) -> bytes | None:
     """A picture of one window, even when another window covers it. None if Windows cannot draw it."""
-    gdi32 = ctypes.WinDLL("gdi32")
     rect = wintypes.RECT()
     if user32.IsIconic(wintypes.HWND(hwnd)) or not user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(rect)):
         return None
     width, height = rect.right - rect.left, rect.bottom - rect.top
     if width < 50 or height < 50:
         return None
-    for f in (user32.GetDC, gdi32.CreateCompatibleDC, gdi32.CreateCompatibleBitmap, gdi32.SelectObject):
-        f.restype = ctypes.c_void_p
-    screen_dc = ctypes.c_void_p(user32.GetDC(None))
-    memory = ctypes.c_void_p(gdi32.CreateCompatibleDC(screen_dc))
-    bitmap = ctypes.c_void_p(gdi32.CreateCompatibleBitmap(screen_dc, width, height))
+    screen_dc = user32.GetDC(None)
+    if not screen_dc:
+        return None
+    memory = gdi32.CreateCompatibleDC(screen_dc)
+    bitmap = gdi32.CreateCompatibleBitmap(screen_dc, width, height) if memory else None
+    if not memory or not bitmap:
+        if bitmap:
+            gdi32.DeleteObject(bitmap)
+        if memory:
+            gdi32.DeleteDC(memory)
+        user32.ReleaseDC(None, screen_dc)
+        return None
     try:
         gdi32.SelectObject(memory, bitmap)
         if not user32.PrintWindow(wintypes.HWND(hwnd), memory, 2):

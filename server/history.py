@@ -36,6 +36,12 @@ SECOND = (  # version 2: the brain
     "CREATE TABLE changes (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL, kind TEXT NOT NULL, "
     "path TEXT NOT NULL, other TEXT NOT NULL DEFAULT '', undone INTEGER NOT NULL DEFAULT 0)",
 )
+THIRD = (  # version 3: scheduled unattended tasks
+    "CREATE TABLE schedules (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, command TEXT NOT NULL, "
+    "kind TEXT NOT NULL, spec TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, "
+    "next_run TEXT NOT NULL, last_run TEXT NOT NULL DEFAULT '', last_outcome TEXT NOT NULL DEFAULT '', "
+    "away INTEGER NOT NULL DEFAULT 1)",
+)
 RUNNING = ("queued", "working")
 
 
@@ -62,6 +68,8 @@ def _db():
     db = sqlite3.connect(config.DATA / "memory.db", timeout=10, isolation_level=None)
     try:
         db.row_factory = sqlite3.Row
+        db.execute("PRAGMA journal_mode = WAL")
+        db.execute("PRAGMA synchronous = NORMAL")
         db.execute("PRAGMA foreign_keys = ON")
         db.execute("PRAGMA secure_delete = ON")  # cleared history must really be gone
         db.execute("BEGIN IMMEDIATE")
@@ -74,7 +82,10 @@ def _db():
             if version < 2:
                 for statement in SECOND:
                     db.execute(statement)
-                db.execute("PRAGMA user_version = 2")
+            if version < 3:
+                for statement in THIRD:
+                    db.execute(statement)
+                db.execute("PRAGMA user_version = 3")
             yield db
             db.execute("COMMIT")
         except BaseException:
@@ -300,3 +311,63 @@ def changes(task: int) -> list[dict]:
 def mark_undone(change: int) -> None:
     with _db() as db:
         db.execute("UPDATE changes SET undone = 1 WHERE id = ?", (change,))
+
+
+# Scheduled unattended tasks
+def add_schedule(name: str, command: str, kind: str, spec: str, next_run: str, away: bool = True) -> int:
+    with _db() as db:
+        return db.execute(
+            "INSERT INTO schedules (name, command, kind, spec, enabled, next_run, away) VALUES (?, ?, ?, ?, 1, ?, ?)",
+            (" ".join(name.split())[:80], command.strip()[:4000], kind, spec.strip()[:60], next_run, int(bool(away))),
+        ).lastrowid
+
+
+def schedules() -> list[dict]:
+    with _db() as db:
+        items = [dict(r) for r in db.execute("SELECT * FROM schedules ORDER BY enabled DESC, next_run ASC, id ASC")]
+    for item in items:
+        item["enabled"] = bool(item["enabled"])
+        item["away"] = bool(item["away"])
+    return items
+
+
+def get_schedule(schedule_id: int) -> dict | None:
+    with _db() as db:
+        row = db.execute("SELECT * FROM schedules WHERE id = ?", (schedule_id,)).fetchone()
+    if not row:
+        return None
+    item = dict(row)
+    item["enabled"] = bool(item["enabled"])
+    item["away"] = bool(item["away"])
+    return item
+
+
+def update_schedule(schedule_id: int, **fields) -> None:
+    allowed = {"name", "command", "kind", "spec", "enabled", "next_run", "last_run", "last_outcome", "away"}
+    assert set(fields) <= allowed
+    if not fields:
+        return
+    if "enabled" in fields:
+        fields["enabled"] = int(bool(fields["enabled"]))
+    if "away" in fields:
+        fields["away"] = int(bool(fields["away"]))
+    with _db() as db:
+        db.execute(f"UPDATE schedules SET {', '.join(f'{f} = ?' for f in fields)} WHERE id = ?",
+                   (*fields.values(), schedule_id))
+
+
+def delete_schedule(schedule_id: int) -> None:
+    with _db() as db:
+        db.execute("DELETE FROM schedules WHERE id = ?", (schedule_id,))
+
+
+def due_schedules(now_iso: str) -> list[dict]:
+    with _db() as db:
+        items = [dict(r) for r in db.execute(
+            "SELECT * FROM schedules WHERE enabled = 1 AND next_run != '' AND next_run <= ? ORDER BY next_run ASC",
+            (now_iso,),
+        )]
+    for item in items:
+        item["enabled"] = True
+        item["away"] = bool(item["away"])
+    return items

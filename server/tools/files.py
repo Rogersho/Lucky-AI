@@ -136,11 +136,91 @@ def write_file(job, a):
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(path.name + ".lucky.tmp")
     encoding = "utf-8-sig" if path.suffix.lower() == ".csv" else "utf-8"  # Excel needs the mark to show é
-    temp.write_text(str(a["text"]), encoding=encoding)
-    temp.replace(path)  # never half a file
+    try:
+        temp.write_text(str(a["text"]), encoding=encoding)
+        temp.replace(path)  # never half a file
+    finally:
+        temp.unlink(missing_ok=True)
     job.made = [*getattr(job, "made", []), str(path)]
     touch(job, path)
     return {"saved": str(path), "characters": len(str(a["text"]))}
+
+
+@tool("edit_file", "Replace exact text inside an existing plain text or code file without rewriting the whole file.",
+      {"path": TEXT, "find": TEXT, "replace": TEXT,
+       "all": {"type": "boolean", "description": "Replace every occurrence (default: only the first)."}},
+      ["path", "find", "replace"], risk=lambda job, a: write_risk(job, a["path"]))
+def edit_file(job, a):
+    path = writable(job, readable(a["path"]))
+    if path.suffix.lower() in (".docx", ".xlsx", ".pptx", ".pdf", ".doc", ".xls"):
+        raise ToolError("This tool only edits plain text. Use the Word, Excel or PowerPoint tool.")
+    find = str(a["find"])
+    if not find:
+        raise ToolError("find cannot be empty.")
+    encoding = "utf-8-sig" if path.suffix.lower() == ".csv" else "utf-8"
+    original = path.read_text(encoding=encoding)
+    count = original.count(find)
+    if count == 0:
+        raise ToolError("The exact text to replace was not found in the file.")
+    updated = original.replace(find, str(a["replace"])) if a.get("all") else original.replace(find, str(a["replace"]), 1)
+    undo.before_change(job.id, path)
+    temp = path.with_name(path.name + ".lucky.tmp")
+    try:
+        temp.write_text(updated, encoding=encoding)
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+    job.made = [*getattr(job, "made", []), str(path)]
+    touch(job, path)
+    return {"saved": str(path), "replaced": count if a.get("all") else 1}
+
+
+@tool("search_in_files", "Search for text inside plain text and code files in a folder and its subfolders.",
+      {"folder": TEXT, "query": TEXT, "pattern": {"type": "string", "description": "Optional filename pattern such as *.py or *.txt."}},
+      ["folder", "query"], reads_outside=True)
+def search_in_files(job, a):
+    root = readable(a["folder"])
+    if not root.is_dir():
+        raise ToolError("That is a file, not a folder.")
+    query = str(a["query"]).strip()
+    if not query:
+        raise ToolError("query cannot be empty.")
+    needle = query.lower()
+    glob = str(a.get("pattern") or "*").lower()
+    matches, end, complete = [], time.monotonic() + 20, True
+    for folder, folders, names in os.walk(root):
+        job.rest()
+        folders[:] = [f for f in folders if f.lower() not in SKIP]
+        if inside(Path(folder), config.DATA):
+            folders[:] = []
+            continue
+        for name in names:
+            if not fnmatch.fnmatch(name.lower(), glob):
+                continue
+            path = Path(folder) / name
+            if SECRETS.search(str(path)):
+                continue
+            try:
+                if path.stat().st_size > 2_000_000:
+                    continue
+                raw = path.read_bytes()
+                if b"\0" in raw[:2000]:
+                    continue
+                text = raw.decode("utf-8", errors="ignore")
+            except OSError:
+                continue
+            for lineno, line in enumerate(text.splitlines(), 1):
+                if needle in line.lower():
+                    matches.append(f"{path}:{lineno}: {line.strip()[:200]}")
+                    if len(matches) >= 120:
+                        complete = False
+                        break
+            if not complete or time.monotonic() > end:
+                complete = False
+                break
+        if not complete:
+            break
+    return {"count": len(matches), "matches": matches, "searched_everything": complete}
 
 
 @tool("make_folder", "Create a folder.", {"path": TEXT})

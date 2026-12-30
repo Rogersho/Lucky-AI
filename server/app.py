@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
-from . import config, history, hotkey, planner, providers, record, report, undo
+from . import config, history, hotkey, planner, providers, record, report, scheduler, undo
 from .agent import Agent
 
 log = logging.getLogger("lucky_ai.app")
@@ -73,6 +73,22 @@ class LessonIn(BaseModel):
     parts: list[dict] = Field(default=[], max_length=12)
 
 
+class ScheduleIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    command: str = Field(min_length=1, max_length=4000)
+    kind: Literal["once", "interval", "daily"]
+    spec: str = Field(min_length=1, max_length=60)
+    away: bool = True
+
+
+class SchedulePatch(BaseModel):
+    enabled: bool | None = None
+    name: str | None = Field(None, min_length=1, max_length=80)
+    command: str | None = Field(None, min_length=1, max_length=4000)
+    kind: Literal["once", "interval", "daily"] | None = None
+    spec: str | None = Field(None, min_length=1, max_length=60)
+
+
 def authorized(headers) -> bool:
     # Browsers always send Origin on WebSockets and cross-site calls. Lucky AI's UI never does.
     if "origin" in headers:
@@ -115,7 +131,11 @@ def create_app(agent_factory=Agent, on_shutdown=lambda: None, on_keys=lambda: No
                 pass  # the server is closing
         history.interrupted()
         undo.clean()
-        app.state.agent = state["agent"] = agent_factory(emit)
+        agent = agent_factory(emit)
+        app.state.agent = state["agent"] = agent
+        sched = scheduler.Scheduler(agent)
+        agent.scheduler = sched
+        sched.start()
         yield
         await asyncio.to_thread(state["agent"].shutdown)
 
@@ -321,6 +341,46 @@ def create_app(agent_factory=Agent, on_shutdown=lambda: None, on_keys=lambda: No
     def get_report(day: str = ""):
         return report.daily(day)
 
+    @app.get("/api/schedules", dependencies=guard)
+    def list_schedules():
+        return history.schedules()
+
+    @app.post("/api/schedules", dependencies=guard)
+    def add_schedule(body: ScheduleIn):
+        try:
+            return scheduler.create_schedule(body.name, body.command, body.kind, body.spec, body.away)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+
+    @app.put("/api/schedules/{row}", dependencies=guard)
+    def update_schedule(row: int, body: SchedulePatch):
+        existing = history.get_schedule(row)
+        if not existing:
+            raise HTTPException(404, "Unknown schedule")
+        changes = body.model_dump(exclude_none=True)
+        kind = changes.get("kind", existing["kind"])
+        spec = changes.get("spec", existing["spec"])
+        if "kind" in changes or "spec" in changes or (changes.get("enabled") and not existing["next_run"]):
+            try:
+                changes["next_run"] = scheduler.compute_next(kind, spec)
+            except ValueError as error:
+                raise HTTPException(422, str(error)) from error
+        history.update_schedule(row, **changes)
+        return history.get_schedule(row)
+
+    @app.post("/api/schedules/{row}/run", dependencies=guard)
+    def run_schedule_now(row: int):
+        existing = history.get_schedule(row)
+        if not existing:
+            raise HTTPException(404, "Unknown schedule")
+        job = state["agent"].start_unattended(existing["command"], title=existing["name"], schedule_id=row)
+        return {"ok": True, "task": job.id}
+
+    @app.delete("/api/schedules/{row}", dependencies=guard)
+    def delete_schedule(row: int):
+        history.delete_schedule(row)
+        return {"ok": True}
+
     @app.post("/api/shutdown", dependencies=guard)
     def shutdown():
         state["agent"].stop()
@@ -382,6 +442,6 @@ def create_app(agent_factory=Agent, on_shutdown=lambda: None, on_keys=lambda: No
             if not clients:
                 if agent.recorder:
                     agent.stop_recording()
-                agent.stop()  # never act on the computer with nobody watching
+                agent.stop(interactive_only=True)  # stop interactive screen work; unattended/scheduled jobs keep running safely
 
     return app

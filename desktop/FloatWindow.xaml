@@ -26,11 +26,12 @@
           <Button Grid.Column="3" Width="34" Height="34" Padding="0" CornerRadius="17" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Send" Click="OnSend"><FontIcon Glyph="&#xE724;" FontSize="15"/></Button>
         </Grid>
         <Grid x:Name="WorkRow" Visibility="Collapsed" ColumnSpacing="2">
-          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <TextBlock x:Name="Elapsed" Grid.Column="1" VerticalAlignment="Center" FontFamily="{StaticResource Sora}" FontSize="13" FontWeight="SemiBold" Margin="4,0,6,0" AutomationProperties.LiveSetting="Off"/>
           <TextBlock x:Name="Status" VerticalAlignment="Center" FontFamily="{StaticResource Sora}" FontSize="13" Margin="6,0,4,0" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
-          <Button x:Name="ChangeButton" Grid.Column="1" Width="34" Height="34" Padding="0" CornerRadius="17" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Change" ToolTipService.ToolTip="Change this task" Click="OnChange"><FontIcon Glyph="&#xE70F;" FontSize="14"/></Button>
-          <Button x:Name="PauseButton" Grid.Column="2" Width="34" Height="34" Padding="0" CornerRadius="17" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Pause" Click="OnPause"><FontIcon x:Name="PauseIcon" Glyph="&#xE769;" FontSize="14"/></Button>
-          <Button Grid.Column="3" Width="34" Height="34" Padding="0" CornerRadius="17" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Stop" ToolTipService.ToolTip="Stop" Click="OnStop"><FontIcon Glyph="&#xE71A;" FontSize="14"/></Button>
+          <Button x:Name="ChangeButton" Grid.Column="2" Width="34" Height="34" Padding="0" CornerRadius="17" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Change" ToolTipService.ToolTip="Change this task" Click="OnChange"><FontIcon Glyph="&#xE70F;" FontSize="14"/></Button>
+          <Button x:Name="PauseButton" Grid.Column="3" Width="34" Height="34" Padding="0" CornerRadius="17" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Pause" Click="OnPause"><FontIcon x:Name="PauseIcon" Glyph="&#xE769;" FontSize="14"/></Button>
+          <Button Grid.Column="4" Width="34" Height="34" Padding="0" CornerRadius="17" Background="Transparent" BorderThickness="0" AutomationProperties.Name="Stop" ToolTipService.ToolTip="Stop" Click="OnStop"><FontIcon Glyph="&#xE71A;" FontSize="14"/></Button>
         </Grid>
       </Grid>
     </Border>

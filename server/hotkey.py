@@ -48,7 +48,10 @@ def listen(keys: dict) -> None:
         message = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
             if message.message == WM_HOTKEY and message.wParam in calls:
-                calls[message.wParam]()
+                try:
+                    calls[message.wParam]()
+                except Exception as error:
+                    log.warning("Hotkey handler failed: %s", type(error).__name__)
         for number in calls:
             user32.UnregisterHotKey(None, number)
     _thread = threading.Thread(target=loop, daemon=True)

@@ -7,13 +7,13 @@ from datetime import datetime
 from .checklist import Part
 from .providers import ProviderError
 
-KINDS = {"chat", "question", "small", "large", "change", "resume", "remember", "watch"}
+KINDS = {"chat", "question", "small", "large", "change", "resume", "remember", "watch", "schedule"}
 SYSTEM = """You are the planner of Lucky AI, an assistant that does jobs on the user's Windows computer. You never act \
 yourself. Read the user's newest message and answer with ONE JSON object and nothing else.
 
 {"kind": "...", "reply": "", "title": "", "app": "", "screen": true, "contacts": [], "apps": [], "task": 0, "deadline": "", \
-"importance": 2, "after": 0, "minutes": 0, "allowed": [], "parts": [{"title": "", "done_when": "", "role": "execute", \
-"check": {"kind": "", "value": ""}}]}
+"importance": 2, "after": 0, "minutes": 0, "allowed": [], "schedule_kind": "", "schedule_spec": "", \
+"parts": [{"title": "", "done_when": "", "role": "execute", "check": {"kind": "", "value": ""}}]}
 
 kind:
 - "chat": the user only talks or asks something you can answer without the computer. Put the answer in reply.
@@ -32,6 +32,10 @@ request is never "resume", even if it looks like an earlier one.
 to look at in apps (empty if the user named none), and jobs to do meanwhile in parts (empty if there are none). \
 Looking at the apps, writing drafts and the report are not parts; they happen by themselves. Only if the user clearly \
 allows sending something while they are away, add {"to": person, "what": the only thing you may say} to allowed.
+- "schedule": the user wants a task to run later or on a recurring schedule (e.g. "every day at 9am ...", "every 60 \
+minutes ...", "tomorrow at 08:30 ..."). Put the task command to run in reply, a short name in title, schedule_kind as \
+"daily" (schedule_spec = "HH:MM" 24-hour), "interval" (schedule_spec = minutes as digits, e.g. "60"), or "once" \
+(schedule_spec = ISO local datetime like "2026-12-30T09:00").
 
 Other fields:
 - reply: for small and large, one short sentence in the user's language that says what you will do.
@@ -72,6 +76,8 @@ class Plan:
     allowed: list[dict] = field(default_factory=list)
     parts: list[Part] = field(default_factory=list)
     shown: list[str] = field(default_factory=list)  # steps the user showed once
+    schedule_kind: str = ""
+    schedule_spec: str = ""
 
 
 def read_json(text: str) -> dict:
@@ -133,7 +139,9 @@ def understand(data: dict, text: str) -> Plan:
                 _names(data.get("apps")), _number(data.get("task"), 0, 10**9, 0), deadline,
                 _number(data.get("importance"), 1, 3, 2), _number(data.get("after"), 0, 10**9, 0),
                 _number(data.get("minutes"), 0, 12 * 60, 0),
-                _allowed(data.get("allowed")) if kind == "watch" else [], parts[:20])
+                _allowed(data.get("allowed")) if kind == "watch" else [], parts[:20],
+                schedule_kind=str(data.get("schedule_kind") or "").strip().lower()[:20],
+                schedule_spec=str(data.get("schedule_spec") or "").strip()[:60])
 
 
 def make_plan(think, text: str, notes: str = "", facts: str = "", open_now: str = "", running: str = "",

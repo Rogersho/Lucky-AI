@@ -6,9 +6,9 @@ import threading
 import time
 import uuid
 
-from . import checklist, config, cost, history, planner, private, providers, recovery, safety, tools, undo, verifier
+from . import checklist, config, cost, history, planner, private, providers, recovery, safety, scheduler, tools, undo, verifier
 from .actions import KEY_ACTIONS, ActionError, Resumed, Stopped, keys_of
-from .win import screen, uia, windows
+from .win import power, screen, uia, windows
 
 log = logging.getLogger("lucky_ai.job")
 WAIT_FOR_USER = 3 * 3600
@@ -33,10 +33,12 @@ class TimeUp(GiveUp):
 
 
 class Job:
-    def __init__(self, agent, text: str, plan: planner.Plan | None = None, resume: dict | None = None):
+    def __init__(self, agent, text: str, plan: planner.Plan | None = None, resume: dict | None = None,
+                 away: bool = False, schedule_id: int = 0):
         self.agent, self.text = agent, text
         self.id = resume["id"] if resume else history.create(text)
         self.plan, self.resumed = plan, resume
+        self.schedule_id = schedule_id
         self.list: checklist.Checklist | None = None
         self.stopping, self.paused, self.answered = threading.Event(), threading.Event(), threading.Event()
         self.state, self.note = "thinking", ""      # what the bar shows
@@ -56,7 +58,8 @@ class Job:
         self.earlier = (resume or {}).get("seconds", 0)
         self.limits = {}
         self.done = False
-        self.until, self.away, self.report = 0.0, False, None   # watching: when it ends, and what to tell the user
+        from .watch import Report
+        self.until, self.away, self.report = 0.0, away, (Report() if away else None)   # watching/unattended: when it ends, and what to tell the user
         self.last_touch = 0.0                                   # when Lucky AI itself last used the mouse or keyboard
         self.order = 0
         self.rechecked = -1
@@ -76,7 +79,7 @@ class Job:
                 "parts": parts, "current": now, "file": str(self.list.path or "") if self.list else "",
                 "pending": self.pending, "cost": round(self.cost, 4), "unpriced": self.unpriced, "tokens": self.tokens,
                 "seconds": round(self.seconds), "screen": self.has_screen, "why": getattr(self, "why", ""),
-                "until": self.until}
+                "until": self.until, "now": getattr(self, "now", ""), "steps": self.steps[-30:]}
 
     @property
     def seconds(self) -> float:
@@ -154,7 +157,8 @@ class Job:
     def ask(self, kind: str, **data) -> dict:
         """Show a question and wait. Answers arrive through answer()."""
         if self.away:  # nobody is there, so it goes into the report
-            self.report.add(self.report.needs, data.get("text") or data.get("reason") or "")
+            if self.report is not None:
+                self.report.add(self.report.needs, data.get("text") or data.get("reason") or "")
             return {"text": "Stop", "ok": False}
         before, start = self.state, time.monotonic()
         front = screen.foreground().hwnd if self.has_screen else 0
@@ -272,6 +276,7 @@ class Job:
     # The task
     def run(self) -> None:
         outcome, message = "error", ""
+        power.acquire(display=False)
         try:
             with uia.thread_context():
                 outcome, message = self._run()
@@ -291,16 +296,18 @@ class Job:
             message = str(error) if isinstance(error, OSError) and not hasattr(error, "status_code") \
                 else providers.explain(error)
         finally:
+            power.release()
             self.desktop.release()
             self.pending = None
             if self.agent.closing and outcome == "stopped":
                 outcome = "interrupted"
-            if self.list and self.list.parts and outcome not in ("done", "chat") and self.plan.kind != "watch":
+            plan_kind = self.plan.kind if self.plan else ""
+            if self.list and self.list.parts and outcome not in ("done", "chat") and plan_kind != "watch":
                 done = sum(p.done for p in self.list.parts)
-                if self.plan.kind == "large" or done:
+                if plan_kind == "large" or done:
                     message = f"{self.list.count} done. {message}".strip()
                 left = [p.title for p in self.list.parts if not p.done]
-                if self.plan.kind == "large" and left:
+                if plan_kind == "large" and left:
                     message += f" Not finished: {'; '.join(left)}."
             if self.list:
                 self.list.status = {"done": "finished", "partial": "not finished", "error": "stopped by a problem"} \
@@ -310,6 +317,11 @@ class Job:
             self.state = {"done": "finished", "chat": "finished", "stopped": "ready", "interrupted": "ready"} \
                 .get(outcome, "problem")
             self.remember_state(outcome, message)
+            if self.schedule_id:
+                try:
+                    history.update_schedule(self.schedule_id, last_outcome=outcome)
+                except Exception:
+                    pass
             self.agent.finished(self, outcome, message)
 
     def remember_state(self, outcome: str = "working", answer: str = "") -> None:
@@ -343,6 +355,15 @@ class Job:
         if plan.kind == "remember":
             history.remember(plan.reply or self.text)
             return "chat", f"I'll remember: {plan.reply or self.text}"
+        if plan.kind == "schedule":
+            try:
+                created = scheduler.create_schedule(
+                    plan.title or self.text[:60], plan.reply or self.text,
+                    plan.schedule_kind or "daily", plan.schedule_spec or "09:00", away=True,
+                )
+            except ValueError as error:
+                return "chat", f"I could not schedule that: {error}"
+            return "chat", f"Scheduled \"{created['name']}\" ({created['kind']}: {created['spec']}). Next run: {created['next_run'].replace('T', ' ')}."
         if plan.kind in ("change", "resume"):
             return self.agent.redirect(self, plan)
         if plan.kind == "watch":
@@ -351,7 +372,7 @@ class Job:
         if not self.list:
             self.list = checklist.Checklist(plan.title, self.text, plan.parts)
         self.app = plan.app
-        if plan.kind == "large" and not self.resumed:
+        if plan.kind == "large" and not self.resumed and not self.away:
             self.agree()
         self.remember_state()
         if plan.kind == "large" and not self.list.path:
@@ -413,15 +434,18 @@ class Job:
         """Wait for the mouse, then warn before touching it."""
         if self.has_screen:
             return
+        if power.is_screen_locked():
+            raise GiveUp("Windows is locked, so I cannot use the mouse or screen right now.")
         self.wait_quiet(30)
         self.agent.take_screen(self)
         self.has_screen = True
         self.show("working")
-        for left in range(int(self.settings["countdown"]), 0, -1):
-            self.cue(kind="countdown", seconds=left, text="Lucky AI is starting to work",
-                     stop="+".join(k.strip().title() for k in self.settings["key_stop"].split("+")))
-            self.pause_or_go(1)
-        self.cue(kind="countdown", seconds=0, text="")
+        if not self.away:
+            for left in range(int(self.settings["countdown"]), 0, -1):
+                self.cue(kind="countdown", seconds=left, text="Lucky AI is starting to work",
+                         stop="+".join(k.strip().title() for k in self.settings["key_stop"].split("+")))
+                self.pause_or_go(1)
+            self.cue(kind="countdown", seconds=0, text="")
 
     def release_screen(self) -> None:
         """Between two jobs of a watch, the mouse is free for the user and for other tasks."""
@@ -702,6 +726,7 @@ class Job:
         if name == "use_screen":
             self.take_screen()
             session.screen = True
+            self.look()
             return {"ok": True, "note": "You can use the mouse, keyboard and screen now."}
         intent = str(args.get("intent") or name.replace("_", " "))[:200]
         direct = tools.REGISTRY.get(name)
@@ -710,6 +735,7 @@ class Job:
             session.screen = True
             return {"error": "The screen was not ready yet. Look at the picture, then do this step."}
         row, index = self.log(f"[not finished] {name}: {intent}"), len(self.steps) - 1
+        self.now = intent
         self.show("working")
         self.emit("step", action=name, text=intent)
 
@@ -718,6 +744,8 @@ class Job:
             history.change_step(row, text)
             self.steps[index] = text
             self.emit("step_done", ok=mark == "ok", action=name)
+            self.now = ""
+            self.show()
         try:
             data = self.do_direct(direct, name, args) if direct else self.do_screen(name, args)
         except (ActionError, tools.ToolError, ValueError, TypeError, KeyError) as error:
@@ -730,7 +758,10 @@ class Job:
         return data
 
     def do_direct(self, direct: tools.Tool, name: str, args: dict) -> dict:
-        self.guard(direct.risk(self, args), "")
+        risk = direct.risk(self, args)
+        if risk:
+            self.before_risk()
+            self.guard(risk, "")
         data = direct.run(self, args) or {"ok": True}
         self.results = [*getattr(self, "results", [])[-30:], f"{name}({_short(args)}) -> {str(data)[:2500]}"]
         if direct.reads_outside:
@@ -740,6 +771,9 @@ class Job:
 
     def do_screen(self, name: str, args: dict) -> dict:
         shot, desktop = self.shot, self.desktop
+        if shot is None:
+            self.look()
+            shot = self.shot
         if self.wait_quiet(15):
             raise ActionError("The user used the computer for a moment. Nothing was done. Look again.")
         if name in KEY_ACTIONS | safety.CLICKS | {"type", "click_control"} and self.front:
@@ -793,9 +827,11 @@ class Job:
             from .watch import allowed
             if allowed(self, risk, text):
                 self.log(f"[you allowed this at the start] {risk.reason}")
-                self.report.add(self.report.done, f"{risk.reason}: {text}")
+                if self.report is not None:
+                    self.report.add(self.report.done, f"{risk.reason}: {text}")
                 return False
-            self.report.add(self.report.needs, f"{risk.reason}{f' ({app})' if app else ''}" + (f": {text}" if text else ""))
+            if self.report is not None:
+                self.report.add(self.report.needs, f"{risk.reason}{f' ({app})' if app else ''}" + (f": {text}" if text else ""))
             raise ActionError("The user is away, so this step is left for them and is in the report. Do not try it "
                               "again. Do what is possible without it, or call cannot_do.")
         remembered = history.allowed(risk.action, risk.app, risk.contact)
@@ -826,6 +862,9 @@ class Job:
             restored = [p for p in lost if undo.restore_one(self.id, p)]
             raise GiveUp(f"Files disappeared unexpectedly: {', '.join(lost)}. "
                          f"I restored {len(restored)} of {len(lost)} from my backup.")
+        if self.away and self.report is not None and (self.report.needs or self.report.drafts):
+            extra = "\n".join(f"- {n}" for n in self.report.needs[:10])
+            claim = f"{claim}\n\nLeft for you while away:\n{extra}".strip()
         if self.plan.kind == "large":
             return "done", f"{self.list.count} done. {claim}"
         return "done", claim

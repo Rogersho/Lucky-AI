@@ -57,8 +57,12 @@ public sealed partial class FloatWindow : ClearWindow
         Ask.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => SetOpen(true)), true);
 
         clock = DispatcherQueue.CreateTimer();
-        clock.Interval = TimeSpan.FromSeconds(5);
-        clock.Tick += (_, _) => Refresh();
+        clock.Interval = TimeSpan.FromSeconds(1);
+        clock.Tick += (_, _) =>
+        {
+            Elapsed.Text = server.Main is { } task ? Ui.Time(Math.Floor(Server.Elapsed(task))) : "";
+            if (server.Main.Num("until") > 0 && Environment.TickCount64 / 1000 % 5 == 0) Refresh();
+        };
         watch = DispatcherQueue.CreateTimer();
         watch.Interval = TimeSpan.FromMilliseconds(30);
         watch.Tick += (_, _) => UpdateClickThrough();
@@ -173,11 +177,12 @@ public sealed partial class FloatWindow : ClearWindow
         Ring.Value = all > 0 ? 100.0 * done / all : 0;
         ChangeButton.Visibility = PauseButton.Visibility = lesson ? Visibility.Collapsed : Visibility.Visible;
         if (lesson) Status.Text = recording;
-        if (task.Num("until") > 0 && !clock.IsRunning) clock.Start();
-        else if (task.Num("until") <= 0 && clock.IsRunning) clock.Stop();
+        if (task != null && !clock.IsRunning) clock.Start();
+        else if (task == null && clock.IsRunning) clock.Stop();
+        Elapsed.Text = task != null ? Ui.Time(Math.Floor(Server.Elapsed(task))) : "";
         if (task != null)
         {
-            string note = task.Str("note"), app = task.Str("app"), word = now switch { "working" => "", _ => Ui.StateWord(now) + " · " };
+            string note = task.Str("now") is { Length: > 0 } step ? step : task.Str("note"), app = task.Str("app"), word = now switch { "working" => "", _ => Ui.StateWord(now) + " · " };
             int others = server.Tasks.Count - 1;
             Status.Text = word + (all > 1 ? $"{Math.Min(done + 1, all)} of {all} · " : "") + (note != "" ? note : task.Str("title"))
                 + (task.Num("until") > 0 ? $" · {Left(task.Num("until"))} left" : "") + (app != "" && now == "working" ? $" · {app}" : "") + (others > 0 ? $"  (+{others})" : "");
@@ -188,7 +193,7 @@ public sealed partial class FloatWindow : ClearWindow
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PauseButton, paused ? "Continue" : "Pause");
         }
         var holder = server.Tasks.Values.FirstOrDefault(t => t.Bool("screen"));
-        overlay.Show(holder != null && holder.Str("state") is "working" or "thinking" or "needs", settings["border"] == null || settings.Bool("border"), holder.Str("state"));
+        overlay.Show(holder != null && holder.Str("state") is "working" or "thinking" or "needs", settings["border"] == null || settings.Bool("border"), holder.Str("state"), holder.Str("now") is { Length: > 0 } doing ? doing : holder != null ? "Thinking about the next step" : "");
         ShowPending(task?["pending"] as JsonObject);
         if (holder != null && shownTask != holder.Int("id"))
         {
@@ -596,9 +601,10 @@ public sealed partial class FloatWindow : ClearWindow
         (string, string, Action)[] commands =
         [
             ("Tasks", "\uE8FD", () => OpenDashboard("Tasks")), ("Saved tasks", "\uE734", () => OpenDashboard("Saved tasks")),
-            ("Memory", "\uE77B", () => OpenDashboard("Memory")), ("Permissions", "\uEA18", () => OpenDashboard("Permissions")),
-            ("Daily report", "\uE9D9", () => OpenDashboard("Reports")), ("Settings", "\uE713", () => OpenDashboard("Settings")),
-            ("New conversation", "\uE70F", NewConversation), ("Watch my computer for 30 minutes", "\uE7B3", () => server.Do("run", ("text", "Watch my computer for 30 minutes, then report."))),
+            ("Schedules", "\uE823", () => OpenDashboard("Schedules")), ("Memory", "\uE77B", () => OpenDashboard("Memory")),
+            ("Permissions", "\uEA18", () => OpenDashboard("Permissions")), ("Daily report", "\uE9D9", () => OpenDashboard("Reports")),
+            ("Settings", "\uE713", () => OpenDashboard("Settings")), ("New conversation", "\uE70F", NewConversation),
+            ("Watch my computer for 30 minutes", "\uE7B3", () => server.Do("run", ("text", "Watch my computer for 30 minutes, then report."))),
             ("Teach by showing", "\uE7C8", Teach),
             ("Open checklist folder", "\uE838", async () => OpenFile((await server.Get("config")).Data.Str("tasks_folder"))),
         ];

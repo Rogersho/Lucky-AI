@@ -77,7 +77,8 @@ class Browser:
         folder.mkdir(parents=True, exist_ok=True)
         note.unlink(missing_ok=True)
         subprocess.Popen([program, f"--user-data-dir={folder}", "--remote-debugging-port=0", "--no-first-run",
-                          "--no-default-browser-check", "--new-window", *(["--headless=new"] if self.headless else []), "about:blank"])
+                          "--no-default-browser-check", "--new-window", *(["--headless=new"] if self.headless else []), "about:blank"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(80):
             time.sleep(0.25)
             try:
@@ -369,5 +370,7 @@ def browser_upload(job, a):
 @tool("browser_downloads", "List the newest files in the Downloads folder, to see if a download finished.")
 def browser_downloads(job, a):
     folder = Path.home() / "Downloads"
+    if not folder.exists():
+        return {"newest": []}
     files = sorted((f for f in folder.iterdir() if f.is_file()), key=lambda f: f.stat().st_mtime, reverse=True)[:10]
     return {"newest": [f"{f} | {f.stat().st_size} bytes | {round(time.time() - f.stat().st_mtime)} seconds old" for f in files]}

@@ -29,6 +29,7 @@ class Agent:
         self.manual: list[int] = []       # the order the user chose
         self.closers: list[threading.Thread] = []
         self.recorder: Recorder | None = None
+        self.scheduler = None
         self.files: dict[str, int] = {}   # file -> the task that may change it
 
     # State for the UI
@@ -70,15 +71,20 @@ class Agent:
         return "\n".join(f"- task {j.id}: {j.text[:200]} ({j.state}, {j.note})" for j in self.ordered() if j is not me)
 
     # Commands from the UI
-    def start(self, text: str, plan: planner.Plan | None = None, resume: dict | None = None) -> Job:
+    def start(self, text: str, plan: planner.Plan | None = None, resume: dict | None = None,
+              away: bool = False, schedule_id: int = 0) -> Job:
         if self.recorder and self.recorder.on:
             self.stop_recording()  # Lucky AI's own clicks are not a lesson
         with self.lock:
-            job = Job(self, text, plan, resume)
+            job = Job(self, text, plan, resume, away=away, schedule_id=schedule_id)
             self.jobs[job.id] = job
         self.emit({"type": "started", "task": job.id, "text": text})
         job.thread.start()
         return job
+
+    def start_unattended(self, text: str, title: str = "", schedule_id: int = 0) -> Job:
+        """Start a task in safe unattended mode (no blocking approvals; risky steps go into the report)."""
+        return self.start(text, away=True, schedule_id=schedule_id)
 
     def say(self, text: str, task: int = 0) -> None:
         """A chat message: an answer to an open question, a change to a task, or a new request."""
@@ -108,14 +114,17 @@ class Agent:
 
     def approve(self, pending_id: str, ok: bool, always: bool = False, trust: bool = False) -> None:
         for job in list(self.jobs.values()):
-            if job.pending and job.pending["type"] == "approval":
+            pending = job.pending
+            if pending and pending["type"] == "approval":
                 job.answer(pending_id, ok=ok, always=always, trust=trust)
 
     def agree(self, pending_id: str) -> None:
         self.answer(pending_id, text="yes")
 
-    def stop(self, task: int = 0) -> None:
+    def stop(self, task: int = 0, interactive_only: bool = False) -> None:
         for job in list(self.jobs.values()):
+            if interactive_only and job.away:
+                continue
             if not task or job.id == task:
                 job.stop()
 
@@ -322,6 +331,10 @@ class Agent:
 
     def shutdown(self) -> None:
         self.closing = True
+        if self.scheduler:
+            self.scheduler.stop()
+        if self.recorder:
+            self.stop_recording()
         jobs = list(self.jobs.values())
         self.stop()
         for job in jobs:

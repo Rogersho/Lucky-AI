@@ -32,7 +32,7 @@ class Resumed(ActionError):
     """The user paused in the middle of a step and continued later."""
 
 
-SPEED = {"slow": (1.0, 0.9), "normal": (0.45, 0.45), "fast": (0.12, 0.12)}  # glide, time to read the label
+SPEED = {"slow": (1.0, 0.9), "normal": (0.8, 0.6), "fast": (0.12, 0.12)}  # glide, time to read the label
 KEY_NAMES = {"ctrl": "Ctrl", "alt": "Alt", "shift": "Shift", "win": "Win", "enter": "Enter", "esc": "Esc",
              "pageup": "Page Up", "pagedown": "Page Down", "up": "↑", "down": "↓", "left": "←", "right": "→"}
 
@@ -98,7 +98,7 @@ class Desktop:
         if rect[2] - rect[0] > 700 or rect[3] - rect[1] > 300:  # a whole page is no useful outline
             rect = [x - 22, y - 22, x + 22, y + 22]
         self.cue(kind="click", rect=rect, label=f"{verb}: {label}" if label else verb)
-        inp.move(x, y, self.glide)
+        inp.move(x, y, self.glide, self.check)
         self.pause(self.show)
         inp.click(button, count)
         self.cue(kind="pulse", x=x, y=y)
@@ -111,7 +111,7 @@ class Desktop:
     def _do_triple_click(self, a, s, c): self._click(a, s, c, count=3)
     def _do_right_click(self, a, s, c): self._click(a, s, c, "right")
     def _do_middle_click(self, a, s, c): self._click(a, s, c, "middle")
-    def _do_move(self, a, s, c): inp.move(*self._point(a, s), self.glide)
+    def _do_move(self, a, s, c): inp.move(*self._point(a, s), self.glide, self.check)
 
     def _do_click_control(self, a, s, c):
         target = c.target
@@ -123,7 +123,7 @@ class Desktop:
         return {"clicked": target.name[:80], "type": target.kind.removesuffix("Control")}
 
     def _do_mouse_down(self, a, s, c):
-        inp.move(*self._point(a, s), self.glide)
+        inp.move(*self._point(a, s), self.glide, self.check)
         self.check()
         self.button_held = True
         inp.button_down()
@@ -135,14 +135,14 @@ class Desktop:
 
     def _do_drag_and_drop(self, a, s, c):
         start, end = self._point(a, s, "start_x", "start_y"), self._point(a, s, "end_x", "end_y")
-        inp.move(*start, self.glide)
+        inp.move(*start, self.glide, self.check)
         self.check()
         self.button_held = True
         inp.button_down()
         try:
-            time.sleep(0.15)
-            inp.move(*end, glide=0.8)
-            time.sleep(0.15)
+            self.pause(0.15)
+            inp.move(*end, glide=0.8, check=self.check)
+            self.pause(0.15)
         finally:
             inp.button_up()
             self.button_held = False
@@ -151,7 +151,7 @@ class Desktop:
         direction = str(a.get("direction", "down")).lower()
         if direction not in ("up", "down", "left", "right"):
             raise ActionError("direction must be up, down, left or right.")
-        inp.move(*self._point(a, s), self.glide)
+        inp.move(*self._point(a, s), self.glide, self.check)
         self.check()
         inp.scroll(direction, int(a.get("magnitude_in_pixels") or 300))
 

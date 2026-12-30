@@ -67,7 +67,10 @@ class OpenAICompatSession:
         if not response.choices:
             raise ProviderError("The AI service returned an empty answer.")
         message = response.choices[0].message
-        self.messages.append(message.model_dump(exclude_none=True))
+        raw_msg = message.model_dump(exclude_none=True)
+        # Strip provider-specific extras (e.g. reasoning/refusal) that some OpenAI-compat APIs reject on replay.
+        clean_msg = {k: raw_msg[k] for k in ("role", "content", "tool_calls") if k in raw_msg}
+        self.messages.append(clean_msg)
         calls = []
         for c in message.tool_calls or []:
             try:
@@ -107,8 +110,13 @@ def think(settings: dict, key: str, system: str, text: str, images: list[bytes])
     for png in images:
         content.append({"type": "image_url", "image_url": {
             "url": "data:image/png;base64," + base64.b64encode(png).decode()}})
-    response = _client(settings, key).chat.completions.create(
-        model=settings["model"], messages=[{"role": "system", "content": system}, {"role": "user", "content": content}])
+    client = _client(settings, key)
+    try:
+        response = client.chat.completions.create(
+            model=settings["model"], messages=[{"role": "system", "content": system}, {"role": "user", "content": content}])
+    finally:
+        if hasattr(client, "close"):
+            client.close()
     if not response.choices:
         raise ProviderError("The AI service returned an empty answer.")
     return Turn((response.choices[0].message.content or "").strip(), [], _tokens(response))
