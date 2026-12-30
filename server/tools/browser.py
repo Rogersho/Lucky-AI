@@ -16,6 +16,7 @@ from websockets.sync.client import connect
 
 from .. import config, private, safety
 from ..safety import Risk
+from ..win import windows
 from . import ToolError, tool
 
 TEXT = {"type": "string"}
@@ -62,14 +63,30 @@ class Browser:
         except (OSError, ValueError):
             return False
 
+    def find(self) -> bool:
+        """Is it open already? It is never started here."""
+        if not self.alive():
+            try:
+                self.port = int((config.DATA / "browser" / "DevToolsActivePort").read_text().splitlines()[0])
+            except (OSError, ValueError, IndexError):
+                self.port = 0
+        if not self.alive():
+            windows.own_browser = 0
+            return False
+        if not windows.own_browser:
+            try:
+                with connect(self._json("/json/version")["webSocketDebuggerUrl"], open_timeout=5, origin=None) as ws:
+                    ws.send(json.dumps({"id": 1, "method": "SystemInfo.getProcessInfo"}))
+                    info = json.loads(ws.recv(timeout=5))["result"]["processInfo"]
+                windows.own_browser = next(p["id"] for p in info if p["type"] == "browser")
+            except (OSError, WebSocketException, KeyError, ValueError, StopIteration):
+                pass  # only the label in the list of windows is missing then
+        return True
+
     def start(self) -> None:
         folder = config.DATA / "browser"
         note = folder / "DevToolsActivePort"
-        try:  # it may still be open from before
-            self.port = int(note.read_text().splitlines()[0])
-        except (OSError, ValueError, IndexError):
-            self.port = 0
-        if self.alive():
+        if self.find():  # it may still be open from before
             return
         program = next((p for p in PLACES if p and Path(p).is_file()), None)
         if not program:
@@ -83,7 +100,7 @@ class Browser:
             time.sleep(0.25)
             try:
                 self.port = int(note.read_text().splitlines()[0])
-                if self.alive():
+                if self.find():
                     return
             except (OSError, ValueError, IndexError):
                 pass
@@ -197,6 +214,10 @@ def _browser(function):
     def run(job, a):
         with BROWSER.lock:
             try:
+                # Only browser_open starts it. Anything else would put an empty window in front of the user's own.
+                if function.__name__ != "browser_open" and not BROWSER.find():
+                    raise ToolError("The separate Lucky AI browser is not open, so nothing was done. For a tab or site in the user's "
+                                    "own Chrome or Edge use switch_to or open_url. browser_open starts the separate browser.")
                 BROWSER.attach()
                 return function(job, a)
             except (OSError, WebSocketException, TimeoutError) as error:
@@ -209,6 +230,8 @@ def _describe(job, number) -> dict:
     """What a numbered control is right now, for the safety check."""
     with BROWSER.lock:
         try:
+            if not BROWSER.find():
+                return {}
             BROWSER.attach()
             return BROWSER.run(f"""(() => {{ const e = (window.__lucky || [])[{int(number)} - 1]; if (!e || !e.isConnected) return null;
               const f = e.form || e.closest('form'); const words = ((e.getAttribute('aria-label') || '') + ' ' + (e.innerText || e.value || '') + ' ' + (e.title || '')).trim().slice(0, 120);
@@ -312,7 +335,7 @@ def browser_fill(job, a):
     return _page(job)
 
 
-@tool("browser_tab", "Go back, reload, switch to another tab, close this tab, or answer a question box of the page.",
+@tool("browser_tab", "Only in the separate Lucky AI browser, never in the user's own Chrome (use switch_to there): go back, reload, switch to another tab, close this tab, or answer a question box of the page.",
       {"action": {"type": "string", "enum": ["back", "reload", "switch", "close", "accept", "dismiss"]},
        "name": {"type": "string", "description": "Part of the tab's title, for switch."}}, ["action"], reads_outside=True,
       risk=lambda job, a: Risk("submit", f"Answer yes to the page: {(BROWSER.dialog or {}).get('message', '')[:200]}", "browser")

@@ -37,10 +37,16 @@ def open_app(name: str) -> str:
     return match
 
 
-def open_url(url: str) -> None:
+def open_url(url: str, browser: str = "") -> None:
     if "://" not in url:
         url = "https://" + url
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("Only http and https links can be opened.")
+    if browser in ("chrome", "msedge"):
+        try:
+            os.startfile(browser + ".exe", "open", url)
+            return
+        except OSError:
+            pass  # not installed, so the normal browser is used
     os.startfile(url)

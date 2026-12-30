@@ -1,10 +1,12 @@
 import logging
+import threading
 from logging.handlers import RotatingFileHandler
 
 import uvicorn
 
 from . import config, hotkey
 from .app import create_app
+from .tools.browser import BROWSER
 from .win.screen import enable_dpi_awareness
 
 
@@ -34,6 +36,7 @@ def main() -> None:
                                            log_config=None, access_log=False))
 
     set_keys()
+    threading.Thread(target=BROWSER.find, daemon=True).start()  # it may still be open from before
     config.get_key("gemini")  # loads the credential store now, so Settings opens quickly
     server.run()
 

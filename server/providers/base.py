@@ -54,6 +54,9 @@ real button name, then the keyboard, and only then a click on the picture.
 and check that it is empty. Never type into the one that was already open.
 - Use what is already open: switch_to fits most cases. Otherwise use open_app for apps and open_url for websites. \
 If an app is not installed, use its website (for WhatsApp: https://web.whatsapp.com).
+- The user is signed in only in their own Chrome or Edge. For WhatsApp, mail, social media and other accounts use \
+open_url or switch_to, never the browser_ tools: those work in a separate browser where the user is normally not signed in.
+- If a site asks to sign in, call list_open first. The user may already have it open in another tab or window.
 - When the next few steps are certain, call them all in one turn. Do not do this when an earlier step can \
 change what is on the screen.
 - After each action check the result. If something did not work, do not repeat it: try the keyboard, a menu or \
@@ -97,7 +100,8 @@ SCREEN_TOOLS = [
     tool("open_url", "Open a web page in the user's normal browser. If the site is already open in a tab, this "
                      "switches to that tab.",
          {"url": TEXT, "new_tab": {
-             "type": "boolean", "description": "True only if the user asked for a new tab."}}, ["url"]),
+             "type": "boolean", "description": "True only if the user asked for a new tab."},
+          "browser": {"type": "string", "enum": ["chrome", "edge"], "description": "Only if the user named one."}}, ["url"]),
     tool("list_controls", "List named buttons, fields and links in the active window with their positions."),
     tool("click_control", "Click a button, link, field, tab or menu item in the active window by its real name. "
                           "More reliable than clicking the picture.",

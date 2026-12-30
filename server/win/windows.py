@@ -17,7 +17,11 @@ dwmapi = ctypes.WinDLL("dwmapi")
 ENUM = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe"}
 PRIVATE = re.compile(r"incognito|inprivate|private browsing", re.I)
-OWN = {"python.exe", "pythonw.exe", "luckyai.exe"}
+LUCKY_BROWSER = "the separate Lucky AI browser, not the user's own"
+OWN = {"python.exe", "pythonw.exe", "luckyai.exe", LUCKY_BROWSER}
+own_browser = 0  # the process of that browser, so it is never taken for the user's own Chrome
+# "the WhatsApp tab in Chrome" means the tab called WhatsApp
+FILLER = re.compile(r"\b(the|my|a|an|open|browser|tab|window|page|in|on|of|google chrome|chrome|microsoft edge|edge|firefox)\b|[-–—()\"']", re.I)
 OWN_TITLES = ("Program Manager", "Lucky AI", "Lucky AI settings")
 
 
@@ -42,7 +46,9 @@ def all_windows() -> list[Open]:
         style = user32.GetWindowLongW(wintypes.HWND(hwnd), -20)
         if (title.value and user32.IsWindowVisible(wintypes.HWND(hwnd)) and not cloaked.value
                 and not style & 0x80 and title.value not in OWN_TITLES):
-            found.append(Open(title.value, hwnd, _process_name(hwnd)))
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+            found.append(Open(title.value, hwnd, LUCKY_BROWSER if own_browser and pid.value == own_browser else _process_name(hwnd)))
         return True
     user32.EnumWindows(ENUM(visit), 0)
     return [w for w in found if w.process != "luckyai.exe"]
@@ -128,11 +134,17 @@ def match_site(url: str, items: list[Open]) -> Open | None:
 
 def match_name(name: str, items: list[Open]) -> Open | None:
     wanted = name.strip().lower()
+    items = [i for i in items if i.process != LUCKY_BROWSER]
     exact = [i for i in items if i.title.lower() == wanted]
     partial = [i for i in items if wanted and wanted in i.title.lower()]
     # A tab is more specific than the window that contains it.
     ranked = exact or sorted(partial, key=lambda i: (not i.tab, len(i.title)))
-    return ranked[0] if ranked else match_app(name, items)
+    if ranked:
+        return ranked[0]
+    core = " ".join(FILLER.sub(" ", wanted).split())
+    if core and core != wanted and (found := match_name(core, items)):
+        return found
+    return match_app(name, items)
 
 
 def bring_to_front(hwnd: int) -> bool:

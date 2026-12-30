@@ -241,6 +241,9 @@ class Desktop:
             screen.move_aside(self.overlay(), x, y)
             self._click_at(x, y, None, item.title)
         self.pause(0.6)
+        if not item.tab and item.process in windows.BROWSERS:
+            return {"switched_to": item.title, "tabs_in_this_window": [t.title[:80] for t in windows.tabs(item) if not windows.hidden(t)][:40],
+                    "note": "To use one of these tabs, call switch_to with the tab's name."}
         return {"switched_to": item.title}
 
     def _do_switch_to(self, a, s, c):
@@ -265,11 +268,13 @@ class Desktop:
     def _do_open_url(self, a, s, c):
         if private.is_private(str(a.get("url", ""))):
             raise ActionError("The user marked this site as private.")
-        already = None if a.get("new_tab") else windows.match_site(str(a.get("url", "")), windows.everything())
+        browser = {"chrome": "chrome", "edge": "msedge"}.get(str(a.get("browser", "")).lower(), "")
+        already = None if a.get("new_tab") else windows.match_site(
+            str(a.get("url", "")), [i for i in windows.everything() if not browser or i.process == browser + ".exe"])
         if already:
             return {**self._switch(already), "note": "This site was already open in a tab. Continue there. "
                                                      "Only use new_tab if the user needs a separate one."}
-        apps.open_url(str(a.get("url", "")))
+        apps.open_url(str(a.get("url", "")), browser)
         self.pause(2)
 
     def _do_list_controls(self, a, s, c):
