@@ -9,6 +9,7 @@ MODS, NOREPEAT, WM_HOTKEY, WM_QUIT = {"alt": 0x1, "ctrl": 0x2, "shift": 0x4}, 0x
 log = logging.getLogger("lucky_ai")
 _thread: threading.Thread | None = None
 _thread_id = 0
+WM_TIMER, RETRY_MS = 0x0113, 1000
 
 
 def parse(text: str) -> tuple[int, int] | None:
@@ -37,16 +38,28 @@ def listen(keys: dict) -> None:
     def loop():
         global _thread_id
         _thread_id = ctypes.windll.kernel32.GetCurrentThreadId()
-        calls = {}
-        for number, (text, call) in enumerate(keys.items(), 1):
-            parsed = parse(text)
-            if parsed and user32.RegisterHotKey(None, number, parsed[0] | NOREPEAT, parsed[1]):
-                calls[number] = call
-            else:
-                log.error("The key %s is already used by another app.", text)
+        calls, missing = {}, dict(enumerate(keys.items(), 1))
+
+        def register():
+            for number, (text, call) in list(missing.items()):
+                parsed = parse(text)
+                if parsed and user32.RegisterHotKey(None, number, parsed[0] | NOREPEAT, parsed[1]):
+                    calls[number] = call
+                    del missing[number]
+        register()
+        for text, _ in missing.values():
+            log.error("The key %s is already used by another app. Trying again until it is free.", text)
+        # A Lucky AI that is just closing may still hold the keys for a moment.
+        timer = user32.SetTimer(None, 0, RETRY_MS, None) if missing else 0
         ready.set()
         message = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+            if message.message == WM_TIMER and timer:
+                register()
+                if not missing:
+                    user32.KillTimer(None, timer)
+                    timer = 0
+                    log.info("The stop and pause keys work now.")
             if message.message == WM_HOTKEY and message.wParam in calls:
                 try:
                     calls[message.wParam]()

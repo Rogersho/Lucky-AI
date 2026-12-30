@@ -30,6 +30,7 @@ class Agent:
         self.closers: list[threading.Thread] = []
         self.recorder: Recorder | None = None
         self.scheduler = None
+        self.telegram = None              # the user's phone, when it is linked
         self.files: dict[str, int] = {}   # file -> the task that may change it
 
     # State for the UI

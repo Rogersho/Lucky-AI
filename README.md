@@ -81,6 +81,21 @@ right-click menu. Use it only for tasks you are watching: it means fewer chances
 
 Every task has a time limit and a cost limit, and each day has one too. Lucky AI asks you when it reaches one.
 
+## Lucky AI on your phone (Telegram)
+
+1. In Telegram, open `@BotFather`, send `/newbot` and choose a name. It gives you a token.
+2. In Lucky AI, open **Settings > Telegram**, paste the token and press **Connect**.
+3. Press **Open Telegram**, or send the code shown to your bot. The code works once, for 15 minutes.
+
+Then write to your bot as you would write to Lucky AI. You see the steps as they happen, and plans, approvals and questions
+come with buttons. `/screen` sends a picture of the screen, `/pause`, `/continue` and `/stop` control the task, `/help` lists the rest.
+
+- Only the linked person, in a private chat, is answered. Everyone else is ignored.
+- An approval on the phone counts like one on the PC, so keep the phone locked.
+- Messages, pictures and files sent there go through Telegram's servers. Do not send passwords or codes.
+- The PC must be on, with Lucky AI running. Tasks that use the screen also need it unlocked.
+- Messages sent while Lucky AI was off are not carried out. It tells you, so you can send them again.
+
 ## Safety
 
 Lucky AI asks before steps that look like sending, deleting, buying or submitting. It recognises these from

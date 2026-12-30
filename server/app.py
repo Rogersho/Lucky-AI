@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
-from . import config, history, hotkey, planner, providers, record, report, scheduler, undo
+from . import config, history, hotkey, planner, providers, record, report, scheduler, telegram, undo
 from .agent import Agent
 
 log = logging.getLogger("lucky_ai.app")
@@ -122,6 +122,8 @@ def create_app(agent_factory=Agent, on_shutdown=lambda: None, on_keys=lambda: No
         loop = asyncio.get_running_loop()
 
         def emit(event: dict) -> None:
+            if state.get("telegram"):
+                state["telegram"].event(event)
             def deliver():
                 for queue in clients:
                     queue.put_nowait(event)
@@ -136,8 +138,12 @@ def create_app(agent_factory=Agent, on_shutdown=lambda: None, on_keys=lambda: No
         sched = scheduler.Scheduler(agent)
         agent.scheduler = sched
         sched.start()
+        bot = telegram.Bot(agent, on_change=lambda: emit({"type": "telegram"}))
+        agent.telegram = state["telegram"] = bot
+        bot.start()
         yield
         await asyncio.to_thread(state["agent"].shutdown)
+        bot.stop()
 
     app = FastAPI(title="Lucky AI", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     guard = [Depends(require_token)]
@@ -212,6 +218,22 @@ def create_app(agent_factory=Agent, on_shutdown=lambda: None, on_keys=lambda: No
             log.warning("Provider test failed: %s", type(error).__name__)
             return {"ok": False, "message": providers.explain(error)}
         return {"ok": True, "message": "Connected."}
+
+    @app.get("/api/telegram", dependencies=guard)
+    def telegram_status():
+        return state["telegram"].status()
+
+    @app.put("/api/telegram", dependencies=guard)
+    def telegram_token(body: KeyIn):
+        if problem := state["telegram"].use(body.key.strip()):
+            raise HTTPException(422, problem)
+        return state["telegram"].status()
+
+    @app.delete("/api/telegram", dependencies=guard)
+    def telegram_off(token: bool = False):
+        """Unlinks the phone; with ?token=true the bot is removed too."""
+        state["telegram"].forget(token)
+        return state["telegram"].status()
 
     @app.get("/api/history", dependencies=guard)
     def get_history():

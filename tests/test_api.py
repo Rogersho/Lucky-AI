@@ -157,3 +157,11 @@ def test_a_lesson_is_reviewed_and_saved(api):
     saved = client.get("/api/lists/saved", headers=head).json()[0]
     assert saved["command"] == "Greet someone [person]" and saved["plan"]["shown"] == ["In A: type [person]"]
     assert client.post("/api/record/stop?keep=false", headers=head).json() == {"steps": []}
+
+
+def test_telegram_needs_the_token_and_never_shows_it(api, monkeypatch):
+    client, auth = api
+    assert client.get("/api/telegram").status_code == 401 and client.put("/api/telegram", json={"key": "x"}).status_code == 401
+    assert client.get("/api/telegram", headers=auth).json()["on"] is False
+    assert client.put("/api/telegram", json={"key": "hello"}, headers=auth).status_code == 422
+    assert client.delete("/api/telegram?token=true", headers=auth).json()["has_token"] is False

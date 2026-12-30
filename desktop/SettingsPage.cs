@@ -100,12 +100,46 @@ public sealed partial class DashboardWindow
         var apps = new TextBox { Text = string.Join("\r", s.Texts("private_apps")), AcceptsReturn = true, MinHeight = 90, PlaceholderText = "One per line, such as:\rMy Bank\r1Password", FontFamily = Ui.Sora, FontSize = 13 };
         var folder = Box("Folder", s.Str("folder"), data.Str("tasks_folder"));
 
+        // Telegram
+        var (tg, _) = await server.Get("telegram");
+        var note = Ui.Text(tg.Str("problem"), 12, opacity: 0.8);
+        var phone = new List<UIElement>();
+        if (!tg.Bool("on"))
+        {
+            var bot = new PasswordBox { Header = "Bot token", PlaceholderText = "Paste the token from BotFather", FontFamily = Ui.Sora, FontSize = 13 };
+            phone.Add(Ui.Text("1. In Telegram, open @BotFather, send /newbot and choose a name.\n2. BotFather sends you a token. Paste it here.\nThe token is the key to your bot. It is kept in Windows, and you should not show it to anyone.", 12, opacity: 0.7));
+            phone.Add(bot);
+            phone.Add(Ui.Row(8, Ui.Button("Connect", async () =>
+            {
+                note.Text = "Connecting…";
+                var (_, problem) = await server.Call(HttpMethod.Put, "telegram", new JsonObject { ["key"] = bot.Password.Trim() });
+                bot.Password = "";
+                if (problem != "") note.Text = problem; else Draw();
+            }, true), note));
+        }
+        else
+        {
+            if (tg.Str("linked") == "")
+            {
+                phone.Add(Ui.Text($"One step left: link your own Telegram. Press the button, or send this code to @{tg.Str("bot")} from your phone. It works once, for 15 minutes.", 12, opacity: 0.7));
+                phone.Add(new TextBox { Text = tg.Str("code"), IsReadOnly = true, FontFamily = Ui.Sora, FontSize = 18, Header = "Code" });
+                phone.Add(Ui.Button("Open Telegram", () => _ = Windows.System.Launcher.LaunchUriAsync(new Uri(tg.Str("link"))), true));
+            }
+            else phone.Add(Ui.Text($"@{tg.Str("bot")} only listens to {tg.Str("linked")}. Approvals from there count like yours here, so keep your phone locked. What it sends goes through Telegram's servers.", 12, opacity: 0.7));
+            if (tg.Str("problem") != "") phone.Add(note);
+            var row = new List<Button>();
+            if (tg.Str("linked") != "") row.Add(Ui.Button("Unlink this phone", async () => { await server.Call(HttpMethod.Delete, "telegram"); Draw(); }));
+            row.Add(Ui.Button("Remove the bot", async () => { await server.Call(HttpMethod.Delete, "telegram?token=true"); Draw(); }));
+            phone.Add(Ui.Row(8, [.. row]));
+        }
+
         return
         [
             Fold("\uE945", "AI provider", $"{p.Str("label")}, {p.Str("model")}", [.. provider]),
             Fold("\uEA80", "Two AI models", s.Str("brain_model") == "" ? "One model does everything" : $"{s.Str("brain_model")} plans and checks",
                 Ui.Text("A stronger model can plan and check, while a fast, cheap one clicks. It costs more.", 12, opacity: 0.7), brainFrom, brain, Ui.Button("Save", () => _ = Save(new() { ["brain_model"] = brain.Text.Trim() }), true)),
             Fold("\uE765", "Stop and pause keys", $"{s.Str("key_stop")} and {s.Str("key_pause")}", stop, pause, Ui.Button("Save", () => _ = Save(new() { ["key_stop"] = stop.Text.Trim(), ["key_pause"] = pause.Text.Trim() }), true)),
+            Fold("\uE8EA", "Telegram", !tg.Bool("on") ? "Not connected" : tg.Str("problem") != "" ? tg.Str("problem") : tg.Str("linked") == "" ? "Waiting for your phone" : $"Linked to {tg.Str("linked")}", [.. phone]),
             Fold("\uEA18", "Approvals", s.Str("mode") == "careful" ? "Ask before everything risky" : "Ask only for serious things",
                 Choice("When to ask", [("careful", "Ask before everything risky"), ("serious", "Ask only for serious things")], s.Str("mode"), v => _ = Save(new() { ["mode"] = v })),
                 Ui.Text("Serious things always ask: paying, deleting forever, installing, security settings, and messages to people you didn't name.", 12, opacity: 0.7)),

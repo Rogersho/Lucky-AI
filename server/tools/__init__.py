@@ -37,4 +37,4 @@ def specs() -> list[dict]:
 
 
 __all__ = ["REGISTRY", "Risk", "Tool", "ToolError", "specs", "tool"]
-from . import browser, documents, files, office, system  # noqa: E402,F401  registers the tools
+from . import browser, documents, files, office, phone, system  # noqa: E402,F401  registers the tools

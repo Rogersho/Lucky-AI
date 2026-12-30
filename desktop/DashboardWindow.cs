@@ -167,6 +167,7 @@ public sealed partial class DashboardWindow : Window
     private void OnEvent(string type, JsonObject e)
     {
         if (type == "finished" && page is "Tasks" or "Reports") Draw();
+        if (type == "telegram" && page == "Settings") Draw();
     }
 
     private void Update()
